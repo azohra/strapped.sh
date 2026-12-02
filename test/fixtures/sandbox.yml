@@ -1,0 +1,56 @@
+strapped:
+  name: sandbox-box
+  target: any
+  straps_dir: straps
+  env_required:
+    - APP_SECRET
+
+dirs:
+  - path: "~/my work dir"
+    mode: "0750"
+    notify: record-reload
+
+files:
+  - path: "~/my work dir/quoted 'file'.txt"
+    mode: "0600"
+    content: |
+      single 'quote' stays literal
+      dollar $HOME stays literal
+      backtick `uname` stays literal
+      EOF_STRAPPED_2
+    notify: record-reload
+  - path: ~/from-src.conf
+    src: sample.conf
+    mode: "0644"
+
+lines:
+  - path: ~/profile.sh
+    line: "export GREETING='hello $HOME `id`'"
+    notify: record-reload
+  - path: ~/profile.sh
+    line: "-o pipefail-like-leading-dash"
+
+symlinks:
+  - src: ~/from-src.conf
+    dest: ~/links/current.conf
+
+steps:
+  - name: write-secret-marker
+    deps:
+      - printf
+    check: |
+      test -f "${HOME}/secret.out" && [ "$(cat "${HOME}/secret.out")" = "${APP_SECRET:?missing}" ]
+    apply: |
+      printf '%s\n' "${APP_SECRET:?missing}" > "${HOME}/secret.out"
+    notify: record-reload
+
+write_stamp:
+  dest: "stamp dir/note.txt"
+  message: "hello 'world' $HOME `uname`"
+  notify: record-reload
+
+handlers:
+  record-reload:
+    apply: printf 'ran\n' >> "${HOME}/handler.log"
+  unused-handler:
+    apply: printf 'never\n' >> "${HOME}/unused.log"

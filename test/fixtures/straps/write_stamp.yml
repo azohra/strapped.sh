@@ -1,0 +1,11 @@
+name: write-stamp
+deps:
+  - printf
+params:
+  - dest
+  - message
+check: |
+  test -f {{dest}} && [ "$(cat {{dest}})" = {{message}} ]
+apply: |
+  mkdir -p "$(dirname {{dest}})"
+  printf '%s\n' {{message}} > {{dest}}

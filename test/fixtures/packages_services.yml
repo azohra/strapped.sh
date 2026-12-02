@@ -1,0 +1,21 @@
+strapped:
+  name: pkgs-and-services
+  target: any
+
+packages:
+  - curl
+  - name: ripgrep
+    apt: ripgrep
+    apk: ripgrep
+    dnf: ripgrep
+    pacman: ripgrep
+    brew: rg
+
+services:
+  - name: demo-svc
+    state: enabled
+    notify: reload-demo
+
+handlers:
+  reload-demo:
+    apply: printf 'reloaded\n' >> "${HOME}/reload.log"
