@@ -1,140 +1,580 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="keywords" content="Strapped, strapped, Azohra, azohra">
-    <meta name="author" content="Azohra">
-    <link href="https://fonts.googleapis.com/css?family=Montserrat" rel="stylesheet">
-    <link rel="stylesheet" href="css/style.css">
-    <title>Strapped</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>strapped.sh — YAML recipes in, one plain /bin/sh script out</title>
+  <meta name="description" content="strapped.sh compiles a YAML machine recipe into one plain POSIX /bin/sh script you can read in a pull request and run on any target with /bin/sh.">
+  <meta name="theme-color" content="#F7F5F0">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="strapped.sh — YAML recipes in, one plain /bin/sh script out">
+  <meta property="og:description" content="Compile a YAML machine recipe into one plain POSIX /bin/sh script. Review the diff before it touches a box.">
+  <meta property="og:url" content="https://strapped.azohra.com/">
+  <meta property="og:image" content="https://strapped.azohra.com/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="strapped.sh wordmark and woven # mark beside a YAML recipe compiling to setup.sh.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://strapped.azohra.com/">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/site.css">
+  <script src="/js/site.js" defer></script>
 </head>
-
 <body>
-    <!-- Site header, include logo and possibly some text -->
-    <header>
-        <div class="banner">
-            <img class="block lead center" src="logos/logo-black.png">
-        </div>
-    </header>
+  <a class="skip-link" href="#main">Skip to content</a>
 
-    <!-- Terminal window -->
-    <div class="container scale-up-center">
-        <div class="bar">
-            <div class="butt bg-red"></div>
-            <div class="butt bg-yellow"></div>
-            <div class="butt bg-green"></div>
-        </div>
-        <!-- Tab bar -->
-        <div class="tab">
-            <button id="initial" class="window-links" onclick="openTab(event, 'tab1')">~ - strapped</button>
-            <button class="window-links" onclick="openTab(event, 'tab2')">~ - vim strap_config.yml</button>
-        </div>
-
-        <!-- Window that contains the script execution -->
-        <div id="tab1" class="window">
-            <div class="block center">
-                <div class="console">
-                    <span class="prompt">> </span>
-                    <span class="command"> curl -fsSL https://stay.strapped.azohra.com | bash</span><br>
-                    <span class="prompt">🔫 #StayStrapped</span><br><br>
-                    <span class="prompt">> </span>
-                    <span class="command"> strapped --auto -y strap_config.yml</span><br><br>
-                    <span class="command">Using Config From: </span>
-                    <span class="accent">strap_config.yml</span><br>
-                    <span class="command">Using Straps From: </span>
-                    <span class="accent">https://repo.strapped.azohra.com</span><br>
-                    <span class="command">Requested Straps : </span>
-                    <span class="accent">strapped brew git visual_studio_code</span><br><br>
-                    <span class="command">Strap: </span>
-                    <span class="accent">brew</span><br>
-                    <span class="prompt">🚰 tapping homebrew/core</span><br>
-                    <span class="prompt">🍺 installing terraform</span><br>
-                    <span class="prompt">🍻 installing visual-studio-code</span><br><br>
-                    <span class="command">Strap: </span>
-                    <span class="accent">git</span><br>
-                    <span class="prompt">💾 cloning git@github.com:kelseyhightower/nocode.git into ~/repos</span><br><br>
-                    <span class="command">Strap: </span>
-                    <span class="accent">visual_studio_code</span><br>
-                    <span class="prompt">💻 adding extension PKief.material-icon-theme</span><br>
-                    <span class="prompt pulse">></span>
-                </div>
-            </div>
-        </div>
-
-        <!-- Window that contains the contents of strapped_config -->
-        <div id="tab2" class="window">
-            <div class="block center">
-                <div class="body console">
-                    <span class="highlight pulse">~</span><br>
-                    <span class="command">strapped:</span>
-                    <span class="comment"> # Where you wish to source your straps from</span><br>
-                    <span class="command indent-1">repo:</span>
-                    <span class="prompt"> https://repo.strapped.azohra.com</span><br><br>
-                    <span class="command">brew:</span><span class="comment"># Brew taps, casks and packages</span><br>
-                    <span class="command indent-1">taps:</span><br>
-                    <span class="prompt indent-2"> - { name: homebrew/core }</span><br>
-                    <span class="command indent-1">packages:</span><br>
-                    <span class="prompt indent-2">- { name: terraform, upgrade: true }</span><br>
-                    <span class="command indent-1">casks:</span><br>
-                    <span class="prompt indent-2">- { name: visual-studio-code, upgrade: true }</span><br><br>
-                    <span class="command">git:</span><span class="comment"># Clone any git repos you contribute to</span><br>
-                    <span class="command indent-1">clone:</span><br>
-                    <span class="prompt indent-1">- { repo: git@github.com:kelseyhightower/nocode.git, folder: ~/repos }</span><br><br>
-                    <span class="command">visual_studio_code:</span><span class="comment"># Install any vscode plugins you use</span><br>
-                    <span class="command indent-1">extensions:</span><br>
-                    <span class="prompt indent-2">- { name: PKief.material-icon-theme }</span><br>
-                    <span class="accent">~</span>
-                </div>
-            </div>
-        </div>
+  <header class="site-header">
+    <div class="shell">
+      <a class="brand" href="/">
+        <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <defs>
+            <clipPath id="mark-a"><rect x="16" y="16" width="16" height="16"/></clipPath>
+            <clipPath id="mark-b"><rect x="32" y="32" width="16" height="16"/></clipPath>
+          </defs>
+          <rect width="64" height="64" rx="12" fill="#151A21"/>
+          <g transform="translate(32 32) skewX(-10) translate(-32 -32)" fill="#E5A024" stroke="#151A21" stroke-width="3.5" paint-order="stroke">
+            <rect id="mark-h1" x="8" y="19" width="48" height="10"/>
+            <rect id="mark-h2" x="8" y="35" width="48" height="10"/>
+            <rect x="19" y="8" width="10" height="48"/>
+            <rect x="35" y="8" width="10" height="48"/>
+            <use href="#mark-h1" clip-path="url(#mark-a)"/>
+            <use href="#mark-h2" clip-path="url(#mark-b)"/>
+          </g>
+        </svg>
+        <span class="brand-name">strapped<span>.sh</span></span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="/docs/">Docs</a>
+        <a class="nav-github" href="https://github.com/azohra/strapped.sh">GitHub</a>
+        <a class="button button-strap" href="/#install">Install</a>
+      </nav>
     </div>
+  </header>
 
-    <!-- Middle content and links -->
-    <div class="container">
-        <h3>A pure bash bootstrap for your system</h3>
-        <div class="row">
-            <a href="https://github.com/azohra/strapped.sh">
-                <img class="row-img-small" src="logos/github.svg">
-            </a>
-            <a href="https://docs.strapped.azohra.com">
-                <img class="row-img-small" src="logos/docs.svg">
-            </a>
+  <main id="main">
+    <section class="hero shell" aria-labelledby="hero-title">
+      <h1 id="hero-title"><span>YAML recipes in.</span> <span>One plain /bin/sh script out.</span></h1>
+      <div class="hero-row">
+        <p class="hero-lede">Write down what a box should look like in YAML, compile it to one plain POSIX shell script, and read the whole thing in a pull request before it touches a server. The target only needs <code>/bin/sh</code>.</p>
+        <div class="hero-actions">
+          <a class="button button-strap" href="#install">Install strapped.sh</a>
+          <a class="button button-plain" href="/docs/">Read the docs</a>
         </div>
-    </div>
+      </div>
+    </section>
 
-    <!-- Footer content and links -->
-    <footer>
-        <h3>Made with ❤️ by the developers at</h3>
-        <a href="https://azohra.com">
-            <img class="item center" src="logos/black.png">
-        </a>
-    </footer>
+    <section class="exhibit shell" aria-label="Recipe examples">
+      <div class="recipe-tabs" role="tablist" aria-label="Example recipes">
+        <button type="button" role="tab" id="tab-homelab" aria-controls="recipe-homelab" aria-selected="true">Homelab box</button>
+        <button type="button" role="tab" id="tab-alpine" aria-controls="recipe-alpine" aria-selected="false" tabindex="-1">Alpine container</button>
+        <button type="button" role="tab" id="tab-strap" aria-controls="recipe-strap" aria-selected="false" tabindex="-1">Local strap</button>
+      </div>
+
+      <div class="recipe" id="recipe-homelab" role="tabpanel" aria-labelledby="tab-homelab">
+        <div class="cargo">
+          <div class="plate">
+            <div class="file-bar">
+              <p class="file-name">homelab.yml</p>
+              <span class="file-lang">YAML</span>
+            </div>
+<pre tabindex="0"><code><span class="tok-key">strapped</span>:
+  <span class="tok-key">name</span>: homelab
+  <span class="tok-key">target</span>: linux
+
+<span class="tok-key">packages</span>:
+  - curl
+  - git
+  - smartmontools
+  - <span class="tok-key">name</span>: nfs-kernel-server
+    <span class="tok-key">dnf</span>: nfs-utils
+    <span class="tok-key">pacman</span>: nfs-utils
+
+<span class="tok-key">dirs</span>:
+  - <span class="tok-key">path</span>: /srv/media
+    <span class="tok-key">mode</span>: <span class="tok-str">"0755"</span>
+
+<span class="tok-key">lines</span>:
+  - <span class="tok-key">path</span>: /etc/exports
+    <span class="tok-key">line</span>: <span class="tok-str">"/srv/media 192.168.1.0/24(ro)"</span>
+    <span class="tok-key">notify</span>: reload-exports
+
+<span class="tok-key">symlinks</span>:
+  - <span class="tok-key">src</span>: /srv/media
+    <span class="tok-key">dest</span>: /home/media
+
+<span class="tok-key">services</span>:
+  - <span class="tok-key">name</span>: smartd
+    <span class="tok-key">state</span>: enabled
+
+<span class="tok-key">handlers</span>:
+  <span class="tok-key">reload-exports</span>:
+    <span class="tok-key">apply</span>: exportfs -ra</code></pre>
+          </div>
+          <div class="compile-arrow" aria-hidden="true">
+            <svg viewBox="0 0 20 20"><path d="M4 10h12m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="script">
+            <div class="script-bar">
+              <p class="file-name">setup.sh</p>
+              <div class="view-toggle" role="group" aria-label="Script view">
+                <button type="button" data-view="script" aria-pressed="true">Script</button>
+                <button type="button" data-view="run" aria-pressed="false">Run it</button>
+              </div>
+            </div>
+<pre tabindex="0" data-view-panel="script" aria-label="Compiled setup.sh excerpt"><code><span class="tok-com">#!/bin/sh</span>
+<span class="tok-com"># Generated by strapped 2.0.0 from homelab.yml</span>
+set -eu
+<span class="tok-com"># … flags, linux target guard, helpers, steps 1–3</span>
+
+<span class="tok-fn">step_check_4</span>() {
+    pkg_detect
+    case "$PKG_MGR" in
+        dnf) _p=<span class="tok-str">'nfs-utils'</span> ;;
+        pacman) _p=<span class="tok-str">'nfs-utils'</span> ;;
+        *) _p=<span class="tok-str">'nfs-kernel-server'</span> ;;
+    esac
+    pkg_has "$_p"
+}
+<span class="tok-fn">step_check_5</span>() {
+    [ -d <span class="tok-str">'/srv/media'</span> ] || return 1
+    [ "$(path_mode <span class="tok-str">'/srv/media'</span>)" = <span class="tok-str">'755'</span> ]
+}
+<span class="tok-fn">step_apply_5</span>() {
+    mkdir -p <span class="tok-str">'/srv/media'</span>
+    chmod <span class="tok-str">'0755'</span> <span class="tok-str">'/srv/media'</span>
+}
+
+if step_select <span class="tok-str">'line:/etc/exports'</span>; then
+    if step_check_6 &gt;/dev/null; then
+        printf <span class="tok-str">'[ok] %s\n'</span> <span class="tok-str">'line:/etc/exports'</span>
+    elif step_should_apply <span class="tok-str">'line:/etc/exports'</span>; then
+        step_begin <span class="tok-str">'line:/etc/exports'</span>
+        step_apply_6
+        step_finish <span class="tok-str">'changed'</span> <span class="tok-str">'line:/etc/exports'</span>
+        NOTIFY_RELOAD_EXPORTS=1
+    fi
+fi
+
+if [ "$MODE" = <span class="tok-str">'apply'</span> ]; then run_handlers; fi
+if [ "$DRIFT" -ne 0 ]; then exit 2; fi
+exit 0</code></pre>
+<pre tabindex="0" data-view-panel="run" aria-label="Running setup.sh" hidden><code><span class="tok-prompt">$ </span>sh setup.sh --check
+<span class="tok-ok">[ok] package:curl</span>
+<span class="tok-ok">[ok] package:git</span>
+<span class="tok-drift">[drift]</span> package:smartmontools
+<span class="tok-ok">[ok] package:nfs-kernel-server</span>
+<span class="tok-ok">[ok] dir:/srv/media</span>
+<span class="tok-drift">[drift]</span> line:/etc/exports
+<span class="tok-ok">[ok] symlink:/home/media</span>
+<span class="tok-drift">[drift]</span> service:smartd
+<span class="tok-prompt">$ </span>echo $?
+2
+<span class="tok-prompt">$ </span>sudo sh setup.sh
+<span class="tok-ok">[ok] package:curl</span>
+<span class="tok-ok">[ok] package:git</span>
+<span class="tok-changed">[changed]</span> package:smartmontools
+<span class="tok-ok">[ok] package:nfs-kernel-server</span>
+<span class="tok-ok">[ok] dir:/srv/media</span>
+<span class="tok-changed">[changed]</span> line:/etc/exports
+<span class="tok-ok">[ok] symlink:/home/media</span>
+<span class="tok-changed">[changed]</span> service:smartd
+<span class="tok-changed">[handler]</span> reload-exports</code></pre>
+            <dl class="script-stats">
+              <div><dt>Lines</dt><dd>458</dd></div>
+              <div><dt>eval</dt><dd>none</dd></div>
+              <div><dt>shellcheck -s sh</dt><dd>0 warnings</dd></div>
+            </dl>
+          </div>
+        </div>
+      </div>
+
+      <div class="recipe" id="recipe-alpine" role="tabpanel" aria-labelledby="tab-alpine" hidden>
+        <div class="cargo">
+          <div class="plate">
+            <div class="file-bar">
+              <p class="file-name">alpine.yml</p>
+              <span class="file-lang">YAML</span>
+            </div>
+<pre tabindex="0"><code><span class="tok-key">strapped</span>:
+  <span class="tok-key">name</span>: runner
+  <span class="tok-key">target</span>: linux
+  <span class="tok-key">env_required</span>:
+    - REGISTRY_TOKEN
+
+<span class="tok-key">packages</span>:
+  - ca-certificates
+  - tini
+
+<span class="tok-key">dirs</span>:
+  - <span class="tok-key">path</span>: /app
+    <span class="tok-key">mode</span>: <span class="tok-str">"0750"</span>
+
+<span class="tok-key">files</span>:
+  - <span class="tok-key">path</span>: /etc/motd
+    <span class="tok-key">content</span>: |
+      runner: built by strapped.sh
+
+<span class="tok-key">steps</span>:
+  - <span class="tok-key">name</span>: app-user
+    <span class="tok-key">check</span>: id -u app &gt;/dev/null 2&gt;&amp;1
+    <span class="tok-key">apply</span>: adduser -D -H -s /sbin/nologin app
+  - <span class="tok-key">name</span>: registry-auth
+    <span class="tok-key">check</span>: test -s /root/.registry-auth
+    <span class="tok-key">apply</span>: |
+      umask 077
+      printf <span class="tok-str">'%s\n'</span> "${REGISTRY_TOKEN:?missing}" \
+        &gt; /root/.registry-auth</code></pre>
+          </div>
+          <div class="compile-arrow" aria-hidden="true">
+            <svg viewBox="0 0 20 20"><path d="M4 10h12m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="script">
+            <div class="script-bar">
+              <p class="file-name">setup.sh</p>
+              <div class="view-toggle" role="group" aria-label="Script view">
+                <button type="button" data-view="script" aria-pressed="true">Script</button>
+                <button type="button" data-view="run" aria-pressed="false">Run it</button>
+              </div>
+            </div>
+<pre tabindex="0" data-view-panel="script" aria-label="Compiled setup.sh excerpt"><code><span class="tok-com">#!/bin/sh</span>
+<span class="tok-com"># Generated by strapped 2.0.0 from alpine.yml</span>
+set -eu
+<span class="tok-com"># … flags and linux target guard</span>
+
+if [ -z "${REGISTRY_TOKEN:-}" ]; then
+    printf <span class="tok-str">'strapped: missing required environment variable: %s\n'</span> \
+        <span class="tok-str">'REGISTRY_TOKEN'</span> &gt;&amp;2
+    exit 1
+fi
+<span class="tok-com"># … helpers (pkg_*, path_mode, write_file_atomic), steps 1–3</span>
+
+<span class="tok-fn">step_content_4</span>() {
+    cat &lt;&lt;<span class="tok-str">'EOF_STRAPPED_4'</span>
+runner: built by strapped.sh
+EOF_STRAPPED_4
+}
+<span class="tok-fn">step_check_4</span>() {
+    [ -f <span class="tok-str">'/etc/motd'</span> ] || return 1
+    step_content_4 | cmp -s - <span class="tok-str">'/etc/motd'</span>
+}
+<span class="tok-fn">step_apply_4</span>() {
+    step_content_4 | write_file_atomic <span class="tok-str">'/etc/motd'</span> <span class="tok-str">''</span> <span class="tok-str">''</span>
+}
+
+<span class="tok-fn">step_check_6</span>() {
+    test -s /root/.registry-auth
+}
+<span class="tok-fn">step_apply_6</span>() {
+    umask 077
+    printf <span class="tok-str">'%s\n'</span> "${REGISTRY_TOKEN:?missing}" \
+      &gt; /root/.registry-auth
+}
+<span class="tok-com"># … step calls</span>
+if [ "$DRIFT" -ne 0 ]; then exit 2; fi
+exit 0</code></pre>
+<pre tabindex="0" data-view-panel="run" aria-label="Running setup.sh" hidden><code><span class="tok-prompt">$ </span>sh setup.sh --check
+<span class="tok-drift">[drift]</span> package:ca-certificates
+<span class="tok-drift">[drift]</span> package:tini
+<span class="tok-drift">[drift]</span> dir:/app
+<span class="tok-drift">[drift]</span> file:/etc/motd
+<span class="tok-drift">[drift]</span> app-user
+<span class="tok-drift">[drift]</span> registry-auth
+<span class="tok-prompt">$ </span>echo $?
+2
+<span class="tok-prompt">$ </span>sh setup.sh
+<span class="tok-changed">[changed]</span> package:ca-certificates
+<span class="tok-changed">[changed]</span> package:tini
+<span class="tok-changed">[changed]</span> dir:/app
+<span class="tok-changed">[changed]</span> file:/etc/motd
+<span class="tok-changed">[changed]</span> app-user
+<span class="tok-changed">[changed]</span> registry-auth
+<span class="tok-prompt">$ </span>sh setup.sh --check
+<span class="tok-ok">[ok] package:ca-certificates</span>
+<span class="tok-ok">[ok] package:tini</span>
+<span class="tok-ok">[ok] dir:/app</span>
+<span class="tok-ok">[ok] file:/etc/motd</span>
+<span class="tok-ok">[ok] app-user</span>
+<span class="tok-ok">[ok] registry-auth</span>
+<span class="tok-prompt">$ </span>echo $?
+0</code></pre>
+            <dl class="script-stats">
+              <div><dt>Lines</dt><dd>353</dd></div>
+              <div><dt>eval</dt><dd>none</dd></div>
+              <div><dt>shellcheck -s sh</dt><dd>0 warnings</dd></div>
+            </dl>
+          </div>
+        </div>
+      </div>
+
+      <div class="recipe" id="recipe-strap" role="tabpanel" aria-labelledby="tab-strap" hidden>
+        <div class="cargo">
+          <div class="plate">
+            <div class="file-bar">
+              <p class="file-name">straps/sysctl.yml</p>
+              <span class="file-lang">Local strap</span>
+            </div>
+<pre tabindex="0"><code><span class="tok-key">name</span>: sysctl
+<span class="tok-key">deps</span>:
+  - sysctl
+<span class="tok-key">params</span>:
+  - key
+  - value
+<span class="tok-key">check</span>: |
+  [ "$(sysctl -n {{key}})" = {{value}} ]
+<span class="tok-key">apply</span>: |
+  sysctl -w {{key}}={{value}}</code></pre>
+            <div class="file-bar">
+              <p class="file-name">ssh-box.yml</p>
+              <span class="file-lang">YAML</span>
+            </div>
+<pre tabindex="0"><code><span class="tok-key">strapped</span>:
+  <span class="tok-key">name</span>: ssh-box
+  <span class="tok-key">target</span>: linux
+
+<span class="tok-key">sysctl</span>:
+  - <span class="tok-key">key</span>: vm.swappiness
+    <span class="tok-key">value</span>: <span class="tok-str">"10"</span>
+  - <span class="tok-key">key</span>: net.ipv4.ip_forward
+    <span class="tok-key">value</span>: <span class="tok-str">"1"</span>
+
+<span class="tok-key">lines</span>:
+  - <span class="tok-key">path</span>: /etc/sysctl.d/99-ssh-box.conf
+    <span class="tok-key">line</span>: <span class="tok-str">"vm.swappiness = 10"</span></code></pre>
+          </div>
+          <div class="compile-arrow" aria-hidden="true">
+            <svg viewBox="0 0 20 20"><path d="M4 10h12m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="script">
+            <div class="script-bar">
+              <p class="file-name">setup.sh</p>
+              <div class="view-toggle" role="group" aria-label="Script view">
+                <button type="button" data-view="script" aria-pressed="true">Script</button>
+                <button type="button" data-view="run" aria-pressed="false">Run it</button>
+              </div>
+            </div>
+<pre tabindex="0" data-view-panel="script" aria-label="Compiled setup.sh excerpt"><code><span class="tok-com">#!/bin/sh</span>
+<span class="tok-com"># Generated by strapped 2.0.0 from ssh-box.yml</span>
+set -eu
+<span class="tok-com"># … flags, linux target guard, append_line, require_cmd</span>
+
+<span class="tok-fn">step_check_1</span>() {
+    [ "$(sysctl -n <span class="tok-str">'vm.swappiness'</span>)" = <span class="tok-str">'10'</span> ]
+}
+<span class="tok-fn">step_apply_1</span>() {
+    require_cmd <span class="tok-str">'sysctl'</span> <span class="tok-str">'sysctl'</span>
+    sysctl -w <span class="tok-str">'vm.swappiness'</span>=<span class="tok-str">'10'</span>
+}
+
+<span class="tok-fn">step_check_2</span>() {
+    [ "$(sysctl -n <span class="tok-str">'net.ipv4.ip_forward'</span>)" = <span class="tok-str">'1'</span> ]
+}
+<span class="tok-fn">step_apply_2</span>() {
+    require_cmd <span class="tok-str">'sysctl'</span> <span class="tok-str">'sysctl#2'</span>
+    sysctl -w <span class="tok-str">'net.ipv4.ip_forward'</span>=<span class="tok-str">'1'</span>
+}
+
+if step_select <span class="tok-str">'sysctl'</span>; then
+    if step_check_1 &gt;/dev/null; then
+        printf <span class="tok-str">'[ok] %s\n'</span> <span class="tok-str">'sysctl'</span>
+    elif step_should_apply <span class="tok-str">'sysctl'</span>; then
+        step_begin <span class="tok-str">'sysctl'</span>
+        step_apply_1
+        step_finish <span class="tok-str">'changed'</span> <span class="tok-str">'sysctl'</span>
+    fi
+fi
+<span class="tok-com"># … steps 2–3 calls</span>
+if [ "$DRIFT" -ne 0 ]; then exit 2; fi
+exit 0</code></pre>
+<pre tabindex="0" data-view-panel="run" aria-label="Running setup.sh" hidden><code><span class="tok-prompt">$ </span>sh setup.sh --check
+<span class="tok-drift">[drift]</span> sysctl
+<span class="tok-drift">[drift]</span> sysctl#2
+<span class="tok-drift">[drift]</span> line:/etc/sysctl.d/99-ssh-box.conf
+<span class="tok-prompt">$ </span>echo $?
+2
+<span class="tok-prompt">$ </span>sh setup.sh --help
+Usage: ssh-box [options]
+
+Options:
+  --check         Run checks only (exit 0 converged, 2 drift, 1 error)
+  --dry-run       Show unconverged steps without applying (exit 2 if changes needed)
+  --only &lt;step&gt;   Run only the named step
+  --verbose       Show command output while applying
+  -h, --help      Show this help message
+
+Steps:
+  sysctl
+  sysctl#2
+  line:/etc/sysctl.d/99-ssh-box.conf</code></pre>
+            <dl class="script-stats">
+              <div><dt>Lines</dt><dd>210</dd></div>
+              <div><dt>eval</dt><dd>none</dd></div>
+              <div><dt>shellcheck -s sh</dt><dd>0 warnings</dd></div>
+            </dl>
+          </div>
+        </div>
+      </div>
+
+      <p class="exhibit-note">Real <code>strapped compile</code> output, trimmed at <code># …</code> to keep the steps on screen. Every full script passes <code>sh -n</code> and <code>shellcheck -s sh</code> cleanly. The Alpine transcript is from a fresh <code>alpine:3</code> container; the other two show what drift looks like before applying.</p>
+    </section>
+
+    <section class="section" id="primitives" aria-labelledby="primitives-title">
+      <div class="shell">
+        <div class="section-head">
+          <h2 id="primitives-title">Eight primitives cover most of a machine</h2>
+          <p>Every entry compiles to a named step with a check and an apply. The script checks first and only changes what has drifted, so a second run leaves a converged box untouched.</p>
+        </div>
+
+        <div class="table-card">
+          <table class="parts">
+            <thead>
+              <tr><th scope="col">Primitive</th><th scope="col">What it sets</th><th scope="col">How it checks</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">packages</th><td>Installs packages with apt-get, apk, dnf, pacman, or brew, with per-manager name overrides when distros disagree.</td><td>Queries the package database directly: <code>dpkg-query</code>, <code>apk info -e</code>, <code>rpm -q</code>, <code>pacman -Qi</code>, <code>brew list</code>.</td></tr>
+              <tr><th scope="row">dirs</th><td>Creates directories and sets their mode and owner.</td><td><code>[ -d ]</code>, then compares octal mode and owner.</td></tr>
+              <tr><th scope="row">files</th><td>Writes whole files atomically from inline <code>content</code> or a local <code>src</code> read at compile time. Always literal; preserves existing mode or uses <code>0666 &amp; ~umask</code> when <code>mode</code> is omitted.</td><td>Compares bytes with <code>cmp -s</code> against a single-quoted heredoc in the script.</td></tr>
+              <tr><th scope="row">lines</th><td>Ensures one exact literal line is present in a file, creating parent directories and appending it if missing.</td><td><code>grep -Fqx</code></td></tr>
+              <tr><th scope="row">symlinks</th><td>Points a symlink at a target path, replacing any existing link.</td><td><code>readlink</code></td></tr>
+              <tr><th scope="row">git</th><td>Clones a repository to a path, optionally pinned to a branch, tag, or commit.</td><td>Checks for the checkout and compares <code>HEAD</code> against <code>ref</code>.</td></tr>
+              <tr><th scope="row">services</th><td>Sets a systemd or OpenRC service to running, stopped, enabled, or disabled.</td><td><code>systemctl is-active</code> / <code>is-enabled</code>, or <code>rc-service</code> / <code>rc-update</code>.</td></tr>
+              <tr><th scope="row">steps</th><td>Anything else, written as your own POSIX shell <code>check</code> and <code>apply</code>.</td><td>Your <code>check</code> command, verbatim.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="extras">
+          <div>
+            <h3>Local straps, compiled in</h3>
+            <p>Drop a reusable step template into <code>straps/</code> beside your recipes and call it by filename. <code>strapped</code> substitutes each parameter with POSIX quoting in a single pass at compile time; nothing is pulled from a registry when the script runs.</p>
+<pre class="snippet"><code><span class="tok-com"># straps/sysctl.yml</span>
+<span class="tok-key">name</span>: sysctl
+<span class="tok-key">params</span>: [key, value]
+<span class="tok-key">check</span>: |
+  [ "$(sysctl -n {{key}})" = {{value}} ]
+<span class="tok-key">apply</span>: |
+  sysctl -w {{key}}={{value}}
+
+<span class="tok-com"># ssh-box.yml</span>
+<span class="tok-key">sysctl</span>:
+  - <span class="tok-key">key</span>: vm.swappiness
+    <span class="tok-key">value</span>: <span class="tok-str">"10"</span></code></pre>
+          </div>
+          <div>
+            <h3>Handlers run once, at the end</h3>
+            <p>Steps can <code>notify</code> named handlers. A changed step flips a static shell flag; after the last step finishes, each flagged handler runs once in definition order. Every handler is a plain shell function, never looked up through <code>eval</code>.</p>
+<pre class="snippet"><code><span class="tok-key">lines</span>:
+  - <span class="tok-key">path</span>: /etc/exports
+    <span class="tok-key">line</span>: <span class="tok-str">"/srv/media 10.0.0.0/24(ro)"</span>
+    <span class="tok-key">notify</span>: reload-exports
+
+<span class="tok-key">handlers</span>:
+  <span class="tok-key">reload-exports</span>:
+    <span class="tok-key">apply</span>: exportfs -ra</code></pre>
+          </div>
+          <div>
+            <h3>Secrets stay out of recipes</h3>
+            <p>Declare secret names under <code>env_required</code> and reference <code>${VAR:?missing}</code> in <code>steps</code>, <code>handlers</code>, or strap parameters; <code>files</code> and <code>lines</code> stay literal. The script exits before step one if a variable is unset, and <code>strapped</code> refuses hardcoded tokens or private keys.</p>
+<pre class="snippet"><code><span class="tok-key">strapped</span>:
+  <span class="tok-key">env_required</span>: [REGISTRY_TOKEN]
+
+<span class="tok-key">steps</span>:
+  - <span class="tok-key">name</span>: registry-auth
+    <span class="tok-key">check</span>: test -s ~/.auth
+    <span class="tok-key">apply</span>: |
+      printf <span class="tok-str">'%s\n'</span> \
+        "${REGISTRY_TOKEN:?missing}" \
+        &gt; ~/.auth</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="fit" aria-labelledby="fit-title">
+      <div class="shell">
+        <div class="section-head">
+          <h2 id="fit-title">Where it fits</h2>
+          <p>Use strapped.sh for machines you want to rebuild from one reviewed file: homelab servers, small VPSes, throwaway VMs, containers, or a repository's setup script. Keep your daily workstation on dotfiles and package managers built for it.</p>
+        </div>
+
+        <div class="table-card">
+          <table class="fit">
+            <thead>
+              <tr><th scope="col">Tool</th><th scope="col">Reach for it when</th><th scope="col">Target needs</th><th scope="col">What you review</th></tr>
+            </thead>
+            <tbody>
+              <tr class="is-us"><th scope="row">strapped.sh</th><td data-label="Reach for it when">You want a reproducible box and want to read every line that will run on it.</td><td data-label="Target needs"><code>/bin/sh</code> and the host's own package manager.</td><td data-label="What you review">One compiled script, diffable in a pull request.</td></tr>
+              <tr><th scope="row">mise and chezmoi</th><td data-label="Reach for it when">You are configuring your daily workstation: tool versions, dotfiles, per-machine templates.</td><td data-label="Target needs"><code>mise</code> and <code>chezmoi</code> installed.</td><td data-label="What you review">Your dotfiles repository and <code>mise.toml</code>. strapped.sh does not try to replace them.</td></tr>
+              <tr><th scope="row">Ansible</th><td data-label="Reach for it when">You run a fleet: inventories, cross-host orchestration, and a large module library.</td><td data-label="Target needs">Python on each host and Ansible on the controller.</td><td data-label="What you review">Playbooks and roles; the actual commands are resolved at run time.</td></tr>
+              <tr><th scope="row">A hand-written script</th><td data-label="Reach for it when">You have a one-off with five commands.</td><td data-label="Target needs"><code>/bin/sh</code>.</td><td data-label="What you review">Whatever you wrote. Checking before changing, <code>--check</code>, and safe reruns are on you.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install" aria-labelledby="install-title">
+      <div class="shell">
+        <div class="install-band">
+          <div class="install-intro">
+            <h2 id="install-title">Install</h2>
+            <p>Install <code>strapped</code> on your workstation or CI runner. Compilation needs <code>/bin/sh</code> and <a href="https://yaml.azohra.com">YAML.sh</a> (<code>ysh</code>); the target machine only runs the compiled script.</p>
+          </div>
+          <ul class="commands">
+            <li>
+              <p>With Homebrew</p>
+              <div class="command"><code>brew install azohra/tools/strapped</code><button class="copy" type="button">Copy</button></div>
+            </li>
+            <li>
+              <p>With the install script</p>
+              <div class="command"><code>curl -fsSL https://strapped.azohra.com/install | sh</code><button class="copy" type="button">Copy</button></div>
+            </li>
+          </ul>
+        </div>
+
+        <div class="quickstart-band">
+          <h2>Quickstart</h2>
+          <ol class="steps">
+            <li>
+              <p>Write a recipe.</p>
+<pre class="snippet"><code><span class="tok-key">strapped</span>:
+  <span class="tok-key">name</span>: box
+  <span class="tok-key">target</span>: linux
+
+<span class="tok-key">packages</span>:
+  - curl
+  - htop
+
+<span class="tok-key">lines</span>:
+  - <span class="tok-key">path</span>: /etc/hosts
+    <span class="tok-key">line</span>: <span class="tok-str">"192.168.1.20 nas.lan nas"</span></code></pre>
+            </li>
+            <li>
+              <p>Compile it, then read the output.</p>
+              <div class="command"><code>strapped compile box.yml -o setup.sh</code><button class="copy" type="button">Copy</button></div>
+            </li>
+            <li>
+              <p>Copy it over and check for drift without changing anything.</p>
+              <div class="command"><code>scp setup.sh box: &amp;&amp; ssh box sh setup.sh --check</code><button class="copy" type="button">Copy</button></div>
+            </li>
+            <li>
+              <p>Apply it. Run it again anytime; converged steps print <code>[ok]</code> and skip work.</p>
+              <div class="command"><code>ssh -t box sudo sh setup.sh</code><button class="copy" type="button">Copy</button></div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell">
+      <p>MIT licensed. Built by <a href="https://azohra.com">Azohra</a>; parses YAML with <a href="https://yaml.azohra.com">YAML.sh</a>.</p>
+      <nav aria-label="Footer">
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/azohra/strapped.sh">GitHub</a>
+        <a href="https://github.com/azohra/strapped.sh/blob/main/LICENSE">License</a>
+      </nav>
+    </div>
+  </footer>
 </body>
-
 </html>
-
-<script>
-    function openTab(evt, tabName) {
-        // Declare all variables
-        var i, tabcontent, tablinks;
-
-        // Get all elements with class="tabcontent" and hide them
-        tabcontent = document.getElementsByClassName("window");
-        for (i = 0; i < tabcontent.length; i++) {
-            tabcontent[i].style.display = "none";
-        }
-
-        // Get all elements with class="tablinks" and remove the class "active"
-        tablinks = document.getElementsByClassName("window-links");
-        for (i = 0; i < tablinks.length; i++) {
-            tablinks[i].className = tablinks[i].className.replace(" active", "");
-        }
-
-        // Show the current tab, and add an "active" class to the button that opened the tab
-        document.getElementById(tabName).style.display = "block";
-        evt.currentTarget.className += " active";
-    }
-
-    document.getElementById("initial").click();
-</script>
