@@ -4,3 +4,6 @@ mise*.lock
 
 # cloudflare
 .wrangler/
+
+# release build artifacts
+.release/

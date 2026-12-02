@@ -102,7 +102,7 @@ packages:
       <p>Each entry compiles to a step with a check and an apply. The script runs the check first and applies only when it fails.</p>
 
       <h3 id="packages"><code>packages</code></h3>
-      <p>Checks and installs packages with whichever of <code>apt-get</code>, <code>apk</code>, <code>dnf</code>, <code>pacman</code>, or <code>brew</code> the host has, failing if none is present (it never falls back to <code>command -v</code>). An entry is a package name or a mapping with a default <code>name</code> and per-manager overrides. <code>apt-get</code> installs without running <code>apt-get update</code> implicitly; add a <code>steps</code> entry if you want an index refresh.</p>
+      <p>Checks and installs packages with whichever of <code>apt-get</code>, <code>apk</code>, <code>dnf</code>, <code>pacman</code>, or <code>brew</code> the host has, failing if none is present (it never falls back to <code>command -v</code>). An entry is a package name or a mapping with a default <code>name</code> and per-manager overrides. On Debian and Ubuntu hosts, the first <code>apt-get</code> install in a run refreshes the package index once with <code>apt-get update -qq</code> and installs with <code>--no-install-recommends</code>; <code>--check</code>, <code>--dry-run</code>, and already-installed packages never invoke <code>apt-get update</code>.</p>
 <pre><code>packages:
   - curl
   - name: nfs-kernel-server

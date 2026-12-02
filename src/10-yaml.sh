@@ -1,6 +1,16 @@
 
 # --- YAML queries (ysh) and secret guardrail --------------------------------
 
+require_ysh() {
+    if [ "$YSH_VERIFIED" -eq 1 ]; then
+        return 0
+    fi
+    if ! command -v ysh >/dev/null 2>&1 || ! ysh --version >/dev/null 2>&1; then
+        die "ysh (azohra/yaml.sh) is required to compile recipes; install with 'brew install azohra/tools/ysh' or 'curl -fsSL https://yaml.azohra.com/install | sh'"
+    fi
+    YSH_VERIFIED=1
+}
+
 ysh_q() {
     ysh --security-disable-env-ops --security-disable-file-ops --security-disable-eval "$@"
 }

@@ -6,14 +6,11 @@ STRAPPED_VERSION='2.0.0'
 COMPILE_DIR=''
 CLI_TMP=''
 ERR_EXIT=1
+YSH_VERIFIED=0
 
 die() {
     printf 'strapped: %s\n' "$*" >&2
     exit "$ERR_EXIT"
-}
-
-require_ysh() {
-    command -v ysh >/dev/null 2>&1 || die 'ysh not found on PATH (install azohra/yaml.sh v1.19.0)'
 }
 
 is_valid_ident() {
@@ -134,6 +131,16 @@ heredoc_delim_for_file() {
 
 # --- YAML queries (ysh) and secret guardrail --------------------------------
 
+require_ysh() {
+    if [ "$YSH_VERIFIED" -eq 1 ]; then
+        return 0
+    fi
+    if ! command -v ysh >/dev/null 2>&1 || ! ysh --version >/dev/null 2>&1; then
+        die "ysh (azohra/yaml.sh) is required to compile recipes; install with 'brew install azohra/tools/ysh' or 'curl -fsSL https://yaml.azohra.com/install | sh'"
+    fi
+    YSH_VERIFIED=1
+}
+
 ysh_q() {
     ysh --security-disable-env-ops --security-disable-file-ops --security-disable-eval "$@"
 }
@@ -221,6 +228,7 @@ YSH
 emit_runtime_pkg() {
     cat <<'EOF'
 PKG_MGR=''
+APT_UPDATED=0
 
 pkg_detect() {
     if [ -n "$PKG_MGR" ]; then
@@ -256,11 +264,17 @@ pkg_has() {
 pkg_install() {
     pkg_detect
     case "$PKG_MGR" in
-        apt) DEBIAN_FRONTEND=noninteractive apt-get install -y "$1" ;;
-        apk) apk add --no-cache "$1" ;;
-        dnf) dnf install -y "$1" ;;
-        pacman) pacman -S --noconfirm --needed "$1" ;;
-        brew) brew install "$1" ;;
+        apt)
+            if [ "$APT_UPDATED" -eq 0 ]; then
+                DEBIAN_FRONTEND=noninteractive apt-get update -qq
+                APT_UPDATED=1
+            fi
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"
+            ;;
+        apk) apk add --no-cache "$@" ;;
+        dnf) dnf install -y "$@" ;;
+        pacman) pacman -S --noconfirm --needed "$@" ;;
+        brew) brew install "$@" ;;
     esac
 }
 
@@ -1737,6 +1751,7 @@ cmd_compile() {
     done
 
     [ -n "$_cc_recipe" ] || die 'compile: missing recipe path (usage: strapped compile <recipe.yml> [-o <out.sh>])'
+    require_ysh
 
     if [ -n "$_cc_out" ]; then
         _cc_dir=$(dirname "$_cc_out")
@@ -1759,6 +1774,7 @@ cmd_diff() {
     _cd_recipe=$1
     _cd_existing=$2
     [ -f "$_cd_existing" ] && [ -r "$_cd_existing" ] || die "diff: file not readable: $_cd_existing"
+    require_ysh
 
     CLI_TMP=$(mktemp "${TMPDIR:-/tmp}/strapped-diff.XXXXXX") || die 'diff: failed to create temporary file'
     compile_recipe "$_cd_recipe" >"$CLI_TMP"
@@ -1775,6 +1791,7 @@ cmd_lint() {
         die 'lint: expected one recipe path (usage: strapped lint <recipe.yml>)'
     fi
     _cl_recipe=$1
+    require_ysh
     CLI_TMP=$(mktemp "${TMPDIR:-/tmp}/strapped-lint.XXXXXX") || die 'lint: failed to create temporary file'
     compile_recipe "$_cl_recipe" >"$CLI_TMP"
     sh -n "$CLI_TMP"

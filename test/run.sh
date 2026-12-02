@@ -412,7 +412,19 @@ exit 1
 EOF
 cat >"$MOCK_APT/bin/apt-get" <<EOF
 #!/bin/sh
-touch "$MOCK_APT/state/pkg_\$3"
+if [ "\$1" = 'update' ]; then
+    printf 'update\n' >>"$MOCK_APT/state/apt_updates"
+    exit 0
+fi
+if [ "\$1" = 'install' ] && [ "\$2" = '-y' ] && [ "\$3" = '--no-install-recommends' ]; then
+    shift 3
+    for _pkg in "\$@"; do
+        touch "$MOCK_APT/state/pkg_\$_pkg"
+    done
+    exit 0
+fi
+printf 'unexpected apt-get args: %s\n' "\$*" >&2
+exit 1
 EOF
 cat >"$MOCK_APT/bin/systemctl" <<EOF
 #!/bin/sh
@@ -430,7 +442,25 @@ chmod +x "$MOCK_APT/bin/dpkg-query" "$MOCK_APT/bin/apt-get" "$MOCK_APT/bin/syste
 rc=0
 HOME="$MOCK_APT/home" PATH="$MOCK_APT/bin:$PATH" "$WORK/ps.sh" --check >/dev/null || rc=$?
 assert_eq "$rc" '2' 'apt+systemd initial --check exits 2'
+if [ ! -e "$MOCK_APT/state/apt_updates" ]; then
+    pass 'apt --check never runs apt-get update'
+else
+    fail 'apt --check never runs apt-get update'
+fi
+rc=0
+HOME="$MOCK_APT/home" PATH="$MOCK_APT/bin:$PATH" "$WORK/ps.sh" --dry-run >/dev/null || rc=$?
+assert_eq "$rc" '2' 'apt+systemd --dry-run exits 2'
+if [ ! -e "$MOCK_APT/state/apt_updates" ]; then
+    pass 'apt --dry-run never runs apt-get update'
+else
+    fail 'apt --dry-run never runs apt-get update'
+fi
 HOME="$MOCK_APT/home" PATH="$MOCK_APT/bin:$PATH" "$WORK/ps.sh" >/dev/null
+apt_upd_count=$(wc -l <"$MOCK_APT/state/apt_updates")
+assert_eq "$((apt_upd_count))" '1' 'apt-get update runs once across multiple package installs'
+HOME="$MOCK_APT/home" PATH="$MOCK_APT/bin:$PATH" "$WORK/ps.sh" >/dev/null
+apt_upd_count2=$(wc -l <"$MOCK_APT/state/apt_updates")
+assert_eq "$((apt_upd_count2))" '1' 'converged apt apply does not re-run apt-get update'
 if HOME="$MOCK_APT/home" PATH="$MOCK_APT/bin:$PATH" "$WORK/ps.sh" --check >/dev/null; then
     pass 'apt+systemd converges and --check exits 0'
 else
@@ -720,6 +750,53 @@ if [ "$rc" -eq 1 ] && grep -Fq '[error] abort-on-error' "$WORK/fail.out" && [ ! 
     pass 'multi-line apply aborts on first error under set -eu'
 else
     fail "multi-line apply aborts on first error (rc=$rc)"
+fi
+
+# 11. ysh preflight handles missing ysh and broken shims cleanly (never "recipe root must be a YAML mapping")
+NOYSH="$WORK/no_ysh"
+mkdir -p "$NOYSH"
+for cmd in awk basename cat cmp dirname grep head mktemp rm sed sh tail tr wc; do
+    p=$(command -v "$cmd")
+    ln -sf "$p" "$NOYSH/$cmd"
+done
+
+rc=0
+PATH="$NOYSH" "$STRAPPED" compile "$FIXTURES/minimal.yml" >"$WORK/noysh.out" 2>&1 || rc=$?
+if [ "$rc" -eq 1 ] \
+    && grep -Fq 'ysh (azohra/yaml.sh) is required to compile recipes' "$WORK/noysh.out" \
+    && ! grep -Fq 'recipe root must be a YAML mapping' "$WORK/noysh.out"; then
+    pass 'missing ysh exits 1 with clear install message'
+else
+    fail "missing ysh preflight (rc=$rc)"
+fi
+
+BADSHIM="$WORK/bad_ysh_shim"
+mkdir -p "$BADSHIM"
+for cmd in awk basename cat cmp dirname grep head mktemp rm sed sh tail tr wc; do
+    p=$(command -v "$cmd")
+    ln -sf "$p" "$BADSHIM/$cmd"
+done
+printf '#!/bin/sh\nexit 127\n' >"$BADSHIM/ysh"
+chmod +x "$BADSHIM/ysh"
+
+rc=0
+PATH="$BADSHIM" "$STRAPPED" compile "$FIXTURES/minimal.yml" -o "$WORK/should_not_create/out.sh" >"$WORK/badshim.out" 2>&1 || rc=$?
+if [ "$rc" -eq 1 ] \
+    && grep -Fq 'ysh (azohra/yaml.sh) is required to compile recipes' "$WORK/badshim.out" \
+    && ! grep -Fq 'recipe root must be a YAML mapping' "$WORK/badshim.out" \
+    && [ ! -e "$WORK/should_not_create" ]; then
+    pass 'broken ysh shim exits 1 with clear install message and leaves output untouched'
+else
+    fail "broken ysh shim preflight (rc=$rc)"
+fi
+
+# 12. Unstamped installer refuses to run
+rc=0
+sh "$ROOT/_static/_www/install" >"$WORK/unstamped.out" 2>&1 || rc=$?
+if [ "$rc" -eq 1 ] && grep -Fq 'not stamped with a release version' "$WORK/unstamped.out"; then
+    pass 'unstamped _static/_www/install refuses to run'
+else
+    fail "unstamped _static/_www/install (rc=$rc)"
 fi
 
 printf '\nSummary: %s passed, %s failed\n' "$PASS" "$FAIL"
