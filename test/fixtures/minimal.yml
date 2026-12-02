@@ -1,0 +1,6 @@
+strapped:
+  name: minimal-box
+  target: any
+
+dirs:
+  - path: ~/minimal-dir

@@ -1,182 +1,1806 @@
-#!/bin/bash
-# shellcheck source=/dev/null
-# shellcheck disable=SC2034
+#!/bin/sh
+# strapped.sh — compile YAML machine recipes to POSIX /bin/sh
+set -eu
 
-VERSION="0.3.0"
-C_GREEN="\\033[32m"
-C_BLUE="\\033[94m"
-C_REG="\\033[0;39m"
-STRAPPED_DEBUG=""
-custom_straps=""
-auto_approve=""
-base_repo="https://repo.strapped.azohra.com"
-yml_location="https://raw.githubusercontent.com/azohra/strapped.sh/main/yml/first_run.yml"
-url_regex='^(https?|ftp|file)://[-A-Za-z0-9\+&@#/%?=~_|!:,.;]*[-A-Za-z0-9\+&@#/%=~_|]$'
+STRAPPED_VERSION='2.0.0'
+COMPILE_DIR=''
+CLI_TMP=''
+ERR_EXIT=1
 
-# shellcheck disable=SC2034 
-YSH_LIB=1;
-# shellcheck disable=SC1091
-source /dev/stdin <<< "$(curl -fsSL https://raw.githubusercontent.com/azohra/yaml.sh/v0.2.0/ysh)"
+die() {
+    printf 'strapped: %s\n' "$*" >&2
+    exit "$ERR_EXIT"
+}
 
-pretty_print () { 
-    local msg_type=${1} 
-    local message=${2}
-    
-    case $msg_type in 
-    ":log:" )  
-        echo -e "\\n🔫 ${C_BLUE} ${message} ${C_REG}"
-        ;;
-    ":announce:" )  
-        echo -e "${C_GREEN}${message%::*}:${C_BLUE} ${message#*::} ${C_REG}"
-        ;;
-    ":info:" )
-        echo -e "${C_REG}${message}"
-        ;;
+require_ysh() {
+    command -v ysh >/dev/null 2>&1 || die 'ysh not found on PATH (install azohra/yaml.sh v1.19.0)'
+}
+
+is_valid_ident() {
+    case $1 in
+        ''|[0-9]*|*[!A-Za-z0-9_]*) return 1 ;;
+        *) return 0 ;;
     esac
-        
-}   
+}
 
-run_command() {
-    # write your test however you want; this just tests if SILENT is non-empty
-    if [ "$STRAPPED_DEBUG" ]; then
-        eval "${1}"
+safe_id() {
+    printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9_]/_/g'
+}
+
+normalize_mode() {
+    _nm_raw=$1
+    case $_nm_raw in
+        ''|*[!0-7]*) die "invalid octal mode '$_nm_raw' (expected 3 or 4 octal digits, e.g. 0644)" ;;
+    esac
+    if [ "${#_nm_raw}" -lt 3 ] || [ "${#_nm_raw}" -gt 4 ]; then
+        die "invalid octal mode '$_nm_raw' (expected 3 or 4 octal digits, e.g. 0644)"
+    fi
+    _nm_out=$_nm_raw
+    while [ "${#_nm_out}" -gt 1 ]; do
+        case $_nm_out in
+            0*) _nm_out=${_nm_out#0} ;;
+            *) break ;;
+        esac
+    done
+    printf '%s' "$_nm_out"
+}
+
+sh_escape_dq() {
+    awk 'BEGIN {
+        s = ARGV[1]
+        out = ""
+        n = length(s)
+        for (i = 1; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (c == "\\" || c == "\"" || c == "$" || c == "`") out = out "\\" c
+            else out = out c
+        }
+        printf "%s", out
+        exit
+    }' "$1"
+}
+
+sh_quote() {
+    _sq_s=$1
+    case $_sq_s in
+        *'$'*|*'`'*)
+            # Double-quote strings containing $ or ` so shellcheck SC2016 stays silent
+            # while preserving exact literal bytes.
+            printf '"%s"' "$(sh_escape_dq "$_sq_s")"
+            ;;
+        *)
+            _sq_out="'"
+            while :; do
+                case $_sq_s in
+                    *"'"*)
+                        _sq_out="${_sq_out}${_sq_s%%\'*}'\\''"
+                        _sq_s=${_sq_s#*\'}
+                        ;;
+                    *)
+                        _sq_out="${_sq_out}${_sq_s}'"
+                        break
+                        ;;
+                esac
+            done
+            printf '%s' "$_sq_out"
+            ;;
+    esac
+}
+
+sh_quote_path() {
+    _sqp_p=$1
+    case $_sqp_p in
+        [~])
+            printf "\"\${HOME}\""
+            ;;
+        [~]/*)
+            _sqp_rest=${_sqp_p#*/}
+            printf "\"\${HOME}/%s\"" "$(sh_escape_dq "$_sqp_rest")"
+            ;;
+        *)
+            sh_quote "$_sqp_p"
+            ;;
+    esac
+}
+
+resolve_rel_path() {
+    _rrp_base=$1
+    _rrp_path=$2
+    case $_rrp_path in
+        /*) printf '%s' "$_rrp_path" ;;
+        *) printf '%s/%s' "$_rrp_base" "$_rrp_path" ;;
+    esac
+}
+
+indent_body() {
+    awk '{
+        if ($0 == "") print ""
+        else print "    " $0
+    }'
+}
+
+heredoc_delim_for_file() {
+    _hdf_num=$1
+    _hdf_file=$2
+    _hdf_base="EOF_STRAPPED_${_hdf_num}"
+    _hdf_cand=$_hdf_base
+    _hdf_try=0
+    while grep -Fqx -- "$_hdf_cand" "$_hdf_file" 2>/dev/null; do
+        _hdf_try=$((_hdf_try + 1))
+        _hdf_cand="${_hdf_base}_${_hdf_try}"
+    done
+    printf '%s' "$_hdf_cand"
+}
+
+# --- YAML queries (ysh) and secret guardrail --------------------------------
+
+ysh_q() {
+    ysh --security-disable-env-ops --security-disable-file-ops --security-disable-eval "$@"
+}
+
+ysh_key() {
+    awk 'BEGIN {
+        s = ARGV[1]
+        out = "[\""
+        n = length(s)
+        for (i = 1; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (c == "\\" || c == "\"") out = out "\\" c
+            else out = out c
+        }
+        printf "%s\"]", out
+        exit
+    }' "$1"
+}
+
+ysh_type() {
+    ysh_q --type "$1" "$2"
+}
+
+ysh_scalar() {
+    ysh_q -r "$1" "$2"
+}
+
+ysh_len() {
+    ysh_q -r "($1) | length" "$2"
+}
+
+ysh_keys() {
+    ysh_q -r "($1) | keys | .[]" "$2"
+}
+
+# Write exact scalar bytes to $3, stripping the single trailing newline ysh adds.
+ysh_read_raw_file() {
+    _yrr_expr=$1
+    _yrr_yaml=$2
+    _yrr_out=$3
+    _yrr_tmp="$COMPILE_DIR/ysh_raw.tmp"
+    ysh_q -r "$_yrr_expr" "$_yrr_yaml" >"$_yrr_tmp"
+    awk '
+        NR == 1 { prev = $0; next }
+        { printf "%s\n", prev; prev = $0 }
+        END { if (NR > 0) printf "%s", prev }
+    ' "$_yrr_tmp" >"$_yrr_out"
+}
+
+has_secret_pattern() {
+    _hsp_pat='-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(^|[^A-Za-z0-9_])(gh[po]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}([^0-9A-Z]|$)|xox[bp]-[A-Za-z0-9-]{8,})'
+    if [ $# -gt 0 ]; then
+        grep -Eq -e "$_hsp_pat" "$1"
     else
-        eval "${1}" > /dev/null
+        grep -Eq -e "$_hsp_pat"
     fi
 }
 
-parse_config() {
-    # Check for YML
-    if [[ "${yml_location}" =~ ${url_regex} ]]; then config=$(curl -fsSL "${yml_location}" | ysh ); else config=$(ysh -f "${yml_location}"); fi
-    if [ ! "${config}" ]; then pretty_print ":announce:" "Strapped::Config not found" && exit 2;else pretty_print ":announce:" "Config::${yml_location}"; fi
+check_recipe_secrets() {
+    _crs_yaml=$1
+
+    _crs_query=$(cat <<'YSH'
+.. | select(kind == "map") | to_entries[]
+| select(.value | kind == "scalar")
+| select(.value != null)
+| select("\(.value)" != "")
+| select((.key | downcase) | test("(^|[_-])(password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key)$"))
+| select(("\(.value)" | test("^\\$(\\{[A-Za-z_][A-Za-z0-9_]*(:[?+-][^}]*|\\?[^}]*)?\\}|[A-Za-z_][A-Za-z0-9_]*)$")) | not)
+| .key
+YSH
+)
+    _crs_bad_key=$(ysh_q -r "$_crs_query" "$_crs_yaml" | head -n 1)
+
+    if [ -n "$_crs_bad_key" ]; then
+        die "secret guardrail: hardcoded value under key '$_crs_bad_key'; pass it via strapped.env_required and reference \${VAR:?missing} in steps, handlers, or strap params (files and lines stay literal)"
+    fi
+
+    if ysh_q -r '.. | select(kind == "scalar") | select(. != null)' "$_crs_yaml" | has_secret_pattern; then
+        die "secret guardrail: hardcoded secret or private key in '$_crs_yaml'; pass it via strapped.env_required and reference \${VAR:?missing} in steps, handlers, or strap params (files and lines stay literal)"
+    fi
 }
 
-parse_strapped_repo() {
-    # Check for Repo
-    if [ "$(ysh -T "${config}" -Q "strapped.repo")" != "null" ]; then base_repo="$(ysh -T "${config}" -Q "strapped.repo")"; fi
-    if [ ! "${base_repo}" ]; then pretty_print ":announce:" "Strapped::Repo not found" && exit 2;else pretty_print ":announce:" "Base Repo::${base_repo}"; fi
+# --- Emitted script runtime (tree-shaken) -----------------------------------
+
+emit_runtime_pkg() {
+    cat <<'EOF'
+PKG_MGR=''
+
+pkg_detect() {
+    if [ -n "$PKG_MGR" ]; then
+        return 0
+    fi
+    if command -v dpkg-query >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+        PKG_MGR='apt'
+    elif command -v apk >/dev/null 2>&1; then
+        PKG_MGR='apk'
+    elif command -v rpm >/dev/null 2>&1 && command -v dnf >/dev/null 2>&1; then
+        PKG_MGR='dnf'
+    elif command -v pacman >/dev/null 2>&1; then
+        PKG_MGR='pacman'
+    elif command -v brew >/dev/null 2>&1; then
+        PKG_MGR='brew'
+    else
+        printf 'strapped: no supported package manager found (expected apt, apk, dnf, pacman, or brew)\n' >&2
+        exit 1
+    fi
 }
 
-create_strap_array() {
-    # Create Strap Array
-    if [[ "${custom_straps}" ]]; then straps="${custom_straps//,/ }"; else straps=$(ysh -T "${config}" -t | uniq); fi
-    straps=${straps/strapped /}
-    if [ ! "${straps}" ]; then pretty_print ":announce:" "Strapped::Straps not found" && exit 2;else pretty_print ":announce:" "Straps::${straps//$'\n'/, }"; fi
+pkg_has() {
+    pkg_detect
+    case "$PKG_MGR" in
+        apt) dpkg-query -W -f='${Status}\n' "$1" 2>/dev/null | grep -Fqx 'install ok installed' ;;
+        apk) apk info -e "$1" >/dev/null 2>&1 ;;
+        dnf) rpm -q "$1" >/dev/null 2>&1 ;;
+        pacman) pacman -Qi "$1" >/dev/null 2>&1 ;;
+        brew) brew list --versions "$1" >/dev/null 2>&1 ;;
+    esac
 }
 
-ask_permission () {  
-    local message=${1}
-    pretty_print ":log:" "${message}"
-    printf "(Y/N): "
-    while true
-    do
-      if [ "${auto_approve}" ]; then ans="y" && printf "Y (auto)"; else read -r ans; fi
-      case ${ans} in
-       [yY]* ) break;;
-       [nN]* ) exit;;
-       * )     printf "Y/N: ";;
-      esac
+pkg_install() {
+    pkg_detect
+    case "$PKG_MGR" in
+        apt) DEBIAN_FRONTEND=noninteractive apt-get install -y "$1" ;;
+        apk) apk add --no-cache "$1" ;;
+        dnf) dnf install -y "$1" ;;
+        pacman) pacman -S --noconfirm --needed "$1" ;;
+        brew) brew install "$1" ;;
+    esac
+}
+
+EOF
+}
+
+emit_runtime_path_mode() {
+    cat <<'EOF'
+path_mode() {
+    _pm_m=$(stat -c '%a' "$1" 2>/dev/null || stat -f '%Mp%Lp' "$1")
+    while [ "${#_pm_m}" -gt 1 ]; do
+        case "$_pm_m" in
+            0*) _pm_m=${_pm_m#0} ;;
+            *) break ;;
+        esac
     done
+    printf '%s\n' "$_pm_m"
 }
 
-stay_strapped () {
-    local version
-    local strap_repo
+EOF
+}
 
-    for strap in ${straps}; do
-        strap_config=$(ysh -T "${config}" -s "${strap}")
+emit_runtime_path_owner() {
+    cat <<'EOF'
+path_has_owner() {
+    _pho_path=$1
+    _pho_want=$2
+    case "$_pho_want" in
+        *:*)
+            _pho_got=$(stat -c '%U:%G %u:%g' "$_pho_path" 2>/dev/null || stat -f '%Su:%Sg %u:%g' "$_pho_path")
+            ;;
+        *)
+            _pho_got=$(stat -c '%U %u' "$_pho_path" 2>/dev/null || stat -f '%Su %u' "$_pho_path")
+            ;;
+    esac
+    [ "${_pho_got% *}" = "$_pho_want" ] || [ "${_pho_got#* }" = "$_pho_want" ]
+}
 
-        # Get strapped repo
-        strap_repo=$(ysh -T "${strap_config}" -Q "repo")
-        strap_repo=${strap_repo:=${base_repo}}
+EOF
+}
 
-        # Get strapped version
-        version=$(ysh -T "${strap_config}" -Q "version")
-        version=${version:="latest"}
-
-        if [[ ${strap_repo} =~ ${url_regex} ]]; then
-            source /dev/stdin <<< "$(curl -fsSL "${strap_repo}/${strap}/${version}/${strap}.sh")"
+emit_runtime_write_file() {
+    cat <<'EOF'
+write_file_atomic() {
+    _wfa_dest=$1
+    _wfa_mode=${2:-}
+    _wfa_owner=${3:-}
+    _wfa_dir=$(dirname "$_wfa_dest")
+    mkdir -p "$_wfa_dir"
+    _wfa_tmp=$(mktemp "$_wfa_dir/.strapped.XXXXXX")
+    if ! cat >"$_wfa_tmp"; then
+        rm -f "$_wfa_tmp"
+        return 1
+    fi
+    if [ -z "$_wfa_mode" ]; then
+        if [ -e "$_wfa_dest" ]; then
+            _wfa_mode=$(path_mode "$_wfa_dest")
         else
-            source "${strap_repo}/${strap}/${version}/${strap}.sh"
+            _wfa_mode=$(printf '%04o' "$((0666 & ~0$(umask)))")
         fi
-
-        pretty_print ":announce:" "\\n${strap}::${version} from ${strap_repo}"
-
-        strapped_"${strap}" "${strap_config}"
-    done
-}
-function usage {
-    echo -e "\\nUsage: strapped [flags]\\n"
-    echo "flags:"
-    echo "  -u, --upgrade               upgrade strapped to the latest version"
-    echo "  -v, --version               print the current strapped version"
-    echo "  -a, --auto                  do not prompt for confirmation"
-    echo "  -y, --yml file/url          path to a valid strapped yml config"
-    echo "  -l, --lint file             exit after validating a config file"
-    echo "  -r, --repo URL              override the default strap repository"
-    echo "  -s, --straps string         run a comma-separated subset of the config"
-    echo "  -d, --debug                 show command output"
-    echo "  -h, --help                  print this message"
-    exit "${1:-1}"
+    fi
+    if ! chmod "$_wfa_mode" "$_wfa_tmp"; then
+        rm -f "$_wfa_tmp"
+        return 1
+    fi
+    if [ -n "$_wfa_owner" ]; then
+        if ! chown "$_wfa_owner" "$_wfa_tmp"; then
+            rm -f "$_wfa_tmp"
+            return 1
+        fi
+    fi
+    if ! mv -f "$_wfa_tmp" "$_wfa_dest"; then
+        rm -f "$_wfa_tmp"
+        return 1
+    fi
 }
 
-function upgrade {
-    local installer
-    installer=$(curl -fsSL https://stay.strapped.azohra.com) || {
-        pretty_print ":announce:" "Strapped::Upgrade download failed"
-        exit 2
-    }
-    bash /dev/stdin <<< "${installer}" || {
-        pretty_print ":announce:" "Strapped::Upgrade failed"
-        exit 2
-    }
-    pretty_print ":announce:" "Strapped::Upgraded successfully"
-    exit 0
+EOF
 }
 
-while [ $# -gt 0 ] ; do
+emit_runtime_append_line() {
+    cat <<'EOF'
+append_line() {
+    _al_path=$1
+    _al_line=$2
+    mkdir -p "$(dirname "$_al_path")"
+    if [ -s "$_al_path" ] && [ "$(tail -c 1 "$_al_path" | wc -l)" -eq 0 ]; then
+        printf '\n' >>"$_al_path"
+    fi
+    printf '%s\n' "$_al_line" >>"$_al_path"
+}
+
+EOF
+}
+
+emit_runtime_git() {
+    if [ "$NEED_GIT_REF" -eq 1 ]; then
+        cat <<'EOF'
+git_at_ref() {
+    _gar_dest=$1
+    _gar_ref=$2
+    [ -d "$_gar_dest/.git" ] || return 1
+    _gar_head=$(git -C "$_gar_dest" rev-parse HEAD 2>/dev/null) || return 1
+    _gar_want=$(git -C "$_gar_dest" rev-parse --verify "${_gar_ref}^{commit}" 2>/dev/null \
+        || git -C "$_gar_dest" rev-parse --verify "origin/${_gar_ref}^{commit}" 2>/dev/null) || return 1
+    [ "$_gar_head" = "$_gar_want" ]
+}
+
+EOF
+    fi
+    cat <<'EOF'
+git_sync() {
+    _gs_repo=$1
+    _gs_dest=$2
+    _gs_ref=${3:-}
+    if [ ! -d "$_gs_dest/.git" ]; then
+        mkdir -p "$(dirname "$_gs_dest")"
+        git clone "$_gs_repo" "$_gs_dest"
+    else
+        git -C "$_gs_dest" fetch --all --tags --prune
+    fi
+    if [ -n "$_gs_ref" ]; then
+        if git -C "$_gs_dest" show-ref --verify --quiet "refs/remotes/origin/$_gs_ref"; then
+            git -C "$_gs_dest" checkout -B "$_gs_ref" "origin/$_gs_ref"
+        else
+            git -C "$_gs_dest" checkout "$_gs_ref"
+        fi
+    fi
+}
+
+EOF
+}
+
+emit_runtime_svc() {
+    cat <<'EOF'
+SVC_MGR=''
+
+svc_detect() {
+    if [ -n "$SVC_MGR" ]; then
+        return 0
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        SVC_MGR='systemd'
+    elif command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>&1; then
+        SVC_MGR='openrc'
+    else
+        printf 'strapped: no supported service manager found (expected systemctl or rc-service)\n' >&2
+        exit 1
+    fi
+}
+
+svc_openrc_enabled() {
+    rc-update show default 2>/dev/null | awk -v s="$1" '$1 == s { f = 1 } END { exit !f }'
+}
+
+svc_check() {
+    svc_detect
+    _sc_name=$1
+    _sc_state=$2
+    case "$SVC_MGR" in
+        systemd)
+            case "$_sc_state" in
+                running|started) systemctl is-active --quiet "$_sc_name" ;;
+                stopped) ! systemctl is-active --quiet "$_sc_name" ;;
+                enabled) systemctl is-enabled --quiet "$_sc_name" && systemctl is-active --quiet "$_sc_name" ;;
+                disabled) ! systemctl is-enabled --quiet "$_sc_name" && ! systemctl is-active --quiet "$_sc_name" ;;
+            esac
+            ;;
+        openrc)
+            case "$_sc_state" in
+                running|started) rc-service "$_sc_name" status >/dev/null 2>&1 ;;
+                stopped) ! rc-service "$_sc_name" status >/dev/null 2>&1 ;;
+                enabled) svc_openrc_enabled "$_sc_name" && rc-service "$_sc_name" status >/dev/null 2>&1 ;;
+                disabled) ! svc_openrc_enabled "$_sc_name" && ! rc-service "$_sc_name" status >/dev/null 2>&1 ;;
+            esac
+            ;;
+    esac
+}
+
+svc_apply() {
+    svc_detect
+    _sa_name=$1
+    _sa_state=$2
+    case "$SVC_MGR" in
+        systemd)
+            case "$_sa_state" in
+                running|started) systemctl start "$_sa_name" ;;
+                stopped) systemctl stop "$_sa_name" ;;
+                enabled) systemctl enable --now "$_sa_name" ;;
+                disabled) systemctl disable --now "$_sa_name" ;;
+            esac
+            ;;
+        openrc)
+            case "$_sa_state" in
+                running|started) rc-service "$_sa_name" start ;;
+                stopped) rc-service "$_sa_name" stop ;;
+                enabled) rc-update add "$_sa_name" default && rc-service "$_sa_name" start ;;
+                disabled)
+                    rc-service "$_sa_name" stop 2>/dev/null || true
+                    if svc_openrc_enabled "$_sa_name"; then
+                        rc-update del "$_sa_name" default
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
+}
+
+EOF
+}
+
+emit_runtime_require_cmd() {
+    cat <<'EOF'
+require_cmd() {
+    if ! command -v "$1" >/dev/null 2>&1; then
+        printf 'strapped: step %s requires %s on PATH\n' "$2" "$1" >&2
+        return 1
+    fi
+}
+
+EOF
+}
+
+emit_runtime_handlers() {
+    while IFS='	' read -r _erh_idx _erh_id _erh_name; do
+        if grep -Fqx -- "$_erh_name" "$COMPILE_DIR/used_handlers.txt"; then
+            printf 'NOTIFY_%s=0\n' "$_erh_id"
+        fi
+    done <"$COMPILE_DIR/handlers.tsv"
+    printf '\n'
+
+    while IFS='	' read -r _erh_idx _erh_id _erh_name; do
+        if grep -Fqx -- "$_erh_name" "$COMPILE_DIR/used_handlers.txt"; then
+            printf 'handler_apply_%s() {\n' "$_erh_idx"
+            indent_body <"$COMPILE_DIR/handler_body_${_erh_idx}.tmp"
+            printf '}\n\n'
+        fi
+    done <"$COMPILE_DIR/handlers.tsv"
+
+    printf 'run_handlers() {\n'
+    while IFS='	' read -r _erh_idx _erh_id _erh_name; do
+        if grep -Fqx -- "$_erh_name" "$COMPILE_DIR/used_handlers.txt"; then
+            _erh_q=$(sh_quote "$_erh_name")
+            printf "    if [ \"\$NOTIFY_%s\" -eq 1 ]; then\n" "$_erh_id"
+            printf '        step_begin %s\n' "$(sh_quote "handler:$_erh_name")"
+            printf '        handler_apply_%s\n' "$_erh_idx"
+            printf "        step_finish 'handler' %s\n" "$_erh_q"
+            printf '    fi\n'
+        fi
+    done <"$COMPILE_DIR/handlers.tsv"
+    printf '}\n\n'
+}
+
+emit_runtime_step_helpers() {
+    cat <<'EOF'
+step_select() {
+    if [ -n "$ONLY_STEP" ] && [ "$ONLY_STEP" != "$1" ]; then
+        return 1
+    fi
+    MATCHED_STEPS=$((MATCHED_STEPS + 1))
+    return 0
+}
+
+step_should_apply() {
+    case "$MODE" in
+        check)
+            printf '[drift] %s\n' "$1"
+            DRIFT=1
+            return 1
+            ;;
+        dry-run)
+            printf '[would-run] %s\n' "$1"
+            DRIFT=1
+            return 1
+            ;;
+        apply)
+            return 0
+            ;;
+    esac
+}
+
+step_begin() {
+    CURRENT_STEP=$1
+    if [ "$VERBOSE" -eq 0 ]; then
+        CURRENT_LOG=$(mktemp "${TMPDIR:-/tmp}/strapped.XXXXXX")
+        exec 3>&1 4>&2 >"$CURRENT_LOG" 2>&1
+    fi
+}
+
+step_finish() {
+    if [ "$VERBOSE" -eq 0 ]; then
+        exec 1>&3 2>&4 3>&- 4>&-
+        rm -f "$CURRENT_LOG"
+        CURRENT_LOG=''
+    fi
+    CURRENT_STEP=''
+    printf '[%s] %s\n' "$1" "$2"
+}
+
+EOF
+}
+
+emit_script() {
+    _es_recipe_base=$1
+
+    printf '#!/bin/sh\n'
+    printf '# Generated by strapped %s from %s\n' "$STRAPPED_VERSION" "$_es_recipe_base"
+    printf '# Do not edit by hand; update the recipe and re-run strapped compile.\n'
+    printf 'set -eu\n\n'
+
+    cat <<'EOF'
+MODE='apply'
+ONLY_STEP=''
+VERBOSE=0
+DRIFT=0
+MATCHED_STEPS=0
+CURRENT_STEP=''
+CURRENT_LOG=''
+
+EOF
+
+    printf 'usage() {\n'
+    printf '    cat <<'\''USAGE'\''\n'
+    printf 'Usage: %s [options]\n\n' "$RECIPE_NAME"
+    printf 'Options:\n'
+    printf '  --check         Check state without changing anything (exit 0 converged, 2 drift, 1 error)\n'
+    printf '  --dry-run       List steps that would run without applying them (exit 2 on drift)\n'
+    printf '  --only <step>   Run only the named step\n'
+    printf '  --verbose       Show command output while applying\n'
+    printf '  -h, --help      Show this help\n'
+    if [ -s "$COMPILE_DIR/step_names.txt" ]; then
+        printf '\nSteps:\n'
+        while IFS= read -r _es_sname; do
+            printf '  %s\n' "$_es_sname"
+        done <"$COMPILE_DIR/step_names.txt"
+    fi
+    printf 'USAGE\n'
+    printf '}\n\n'
+
+    cat <<'EOF'
+while [ $# -gt 0 ]; do
     case "$1" in
-    -d|--debug)
-        STRAPPED_DEBUG="true"
-    ;;
-    -u|--upgrade)
-        upgrade
-    ;;
-    -y|--yml)
-        yml_location="$2"
-        shift # extra value 
-    ;;
-    -l|--lint)
-        # init_parser
-        ysh "${2}" > /dev/null
-        exit $?
-    ;;
-    -r|--repo)
-        base_repo="$2"
-        shift # extra value 
-    ;;
-    -s|--straps)
-        custom_straps="$2"
-        shift # extra value 
-    ;;
-    -a|--auto)
-        auto_approve="true"
-    ;;
-    -v|--version)
-        echo "v$VERSION" && exit 0
-    ;;
-    -h|--help)
-        usage 0
-    ;;
-    -*)
-        printf "Unknown option: %s\n" "$1" >&2
-        usage 1
-    ;;
+        --check)
+            MODE='check'
+            ;;
+        --dry-run)
+            MODE='dry-run'
+            ;;
+        --only)
+            shift
+            if [ $# -eq 0 ]; then
+                printf 'strapped: --only requires a step name\n' >&2
+                exit 1
+            fi
+            ONLY_STEP=$1
+            ;;
+        --only=*)
+            ONLY_STEP=${1#--only=}
+            ;;
+        --verbose)
+            VERBOSE=1
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'strapped: unknown option: %s (try --help)\n' "$1" >&2
+            exit 1
+            ;;
     esac
     shift
 done
-parse_config
-parse_strapped_repo
-create_strap_array
-ask_permission "Are you ready to get strapped?"
-stay_strapped
+
+EOF
+
+    case "$RECIPE_TARGET" in
+        linux)
+            cat <<'EOF'
+if [ "$(uname -s)" != 'Linux' ]; then
+    printf 'strapped: script targets linux, but this host is %s\n' "$(uname -s)" >&2
+    exit 1
+fi
+
+EOF
+            ;;
+        darwin)
+            cat <<'EOF'
+if [ "$(uname -s)" != 'Darwin' ]; then
+    printf 'strapped: script targets darwin, but this host is %s\n' "$(uname -s)" >&2
+    exit 1
+fi
+
+EOF
+            ;;
+    esac
+
+    if [ -s "$COMPILE_DIR/env_required.txt" ]; then
+        while IFS= read -r _es_var; do
+            printf "if [ -z \"\${%s:-}\" ]; then\n" "$_es_var"
+            printf '    printf '\''strapped: required environment variable %%s is unset or empty\\n'\'' %s >&2\n' "$(sh_quote "$_es_var")"
+            printf '    exit 1\n'
+            printf 'fi\n'
+        done <"$COMPILE_DIR/env_required.txt"
+        printf '\n'
+    fi
+
+    cat <<'EOF'
+trap '
+    if [ -n "$CURRENT_STEP" ]; then
+        if [ -n "$CURRENT_LOG" ]; then
+            exec 1>&3 2>&4 3>&- 4>&-
+        fi
+        printf "[error] %s\n" "$CURRENT_STEP" >&2
+        if [ -n "$CURRENT_LOG" ] && [ -s "$CURRENT_LOG" ]; then
+            cat "$CURRENT_LOG" >&2
+        fi
+        rm -f "$CURRENT_LOG"
+        exit 1
+    fi
+' EXIT
+
+EOF
+
+    [ "$NEED_PKG" -eq 1 ] && emit_runtime_pkg
+    [ "$NEED_PATH_MODE" -eq 1 ] && emit_runtime_path_mode
+    [ "$NEED_PATH_OWNER" -eq 1 ] && emit_runtime_path_owner
+    [ "$NEED_WRITE_FILE" -eq 1 ] && emit_runtime_write_file
+    [ "$NEED_APPEND_LINE" -eq 1 ] && emit_runtime_append_line
+    [ "$NEED_GIT_SYNC" -eq 1 ] && emit_runtime_git
+    [ "$NEED_SVC" -eq 1 ] && emit_runtime_svc
+    [ "$NEED_REQUIRE_CMD" -eq 1 ] && emit_runtime_require_cmd
+    [ "$NEED_HANDLERS" -eq 1 ] && emit_runtime_handlers
+
+    if [ "$STEP_COUNT" -gt 0 ]; then
+        emit_runtime_step_helpers
+        cat "$COMPILE_DIR/steps.sh"
+        cat "$COMPILE_DIR/calls.sh"
+    fi
+
+    cat <<'EOF'
+if [ -n "$ONLY_STEP" ] && [ "$MATCHED_STEPS" -eq 0 ]; then
+    printf 'strapped: unknown step %s (run --help to list steps)\n' "$ONLY_STEP" >&2
+    exit 1
+fi
+EOF
+
+    if [ "$NEED_HANDLERS" -eq 1 ]; then
+        cat <<'EOF'
+
+if [ "$MODE" = 'apply' ]; then
+    run_handlers
+fi
+EOF
+    fi
+
+    cat <<'EOF'
+
+if [ "$DRIFT" -ne 0 ]; then
+    exit 2
+fi
+exit 0
+EOF
+}
+
+# --- Primitive, custom strap, and handler compilers -------------------------
+
+check_allowed_keys() {
+    _cak_expr=$1
+    _cak_yaml=$2
+    _cak_ctx=$3
+    _cak_list=$4
+    _cak_allowed=" $_cak_list "
+    ysh_keys "$_cak_expr" "$_cak_yaml" >"$COMPILE_DIR/check_keys.tmp"
+    while IFS= read -r _cak_k; do
+        [ -n "$_cak_k" ] || continue
+        case "$_cak_allowed" in
+            *" $_cak_k "*) ;;
+            *) die "$_cak_ctx: unknown key '$_cak_k' (expected one of: $_cak_list)" ;;
+        esac
+    done <"$COMPILE_DIR/check_keys.tmp"
+}
+
+register_step_name() {
+    _rsn_base=$1
+    _rsn_cand=$_rsn_base
+    _rsn_n=1
+    while grep -Fqx -- "$_rsn_cand" "$COMPILE_DIR/step_names.txt" 2>/dev/null; do
+        _rsn_n=$((_rsn_n + 1))
+        _rsn_cand="${_rsn_base}#${_rsn_n}"
+    done
+    printf '%s\n' "$_rsn_cand" >>"$COMPILE_DIR/step_names.txt"
+    printf '%s' "$_rsn_cand"
+}
+
+handler_id_for_name() {
+    awk -F '\t' -v name="$1" '$3 == name { print $2; found = 1; exit } END { if (!found) exit 1 }' \
+        "$COMPILE_DIR/handlers.tsv"
+}
+
+add_notify_handler() {
+    _anh_h=$1
+    _anh_id=$(handler_id_for_name "$_anh_h") || die "undefined handler '$_anh_h' in notify (define it under handlers:)"
+    printf '%s\n' "$_anh_h" >>"$COMPILE_DIR/used_handlers.txt"
+    printf 'NOTIFY_%s=1\n' "$_anh_id" >>"$COMPILE_DIR/step_notify.tmp"
+}
+
+read_notify_list() {
+    _rna_expr=$1
+    _rna_yaml=$2
+    : >"$COMPILE_DIR/step_notify.tmp"
+    _rna_type=$(ysh_type "$_rna_expr" "$_rna_yaml")
+    case "$_rna_type" in
+        null)
+            ;;
+        string)
+            add_notify_handler "$(ysh_scalar "$_rna_expr" "$_rna_yaml")"
+            ;;
+        sequence)
+            _rna_len=$(ysh_len "$_rna_expr" "$_rna_yaml")
+            _rna_i=0
+            while [ "$_rna_i" -lt "$_rna_len" ]; do
+                [ "$(ysh_type "${_rna_expr}[${_rna_i}]" "$_rna_yaml")" = 'string' ] \
+                    || die 'notify entries must be strings'
+                add_notify_handler "$(ysh_scalar "${_rna_expr}[${_rna_i}]" "$_rna_yaml")"
+                _rna_i=$((_rna_i + 1))
+            done
+            ;;
+        *)
+            die 'notify must be a handler name or list of handler names'
+            ;;
+    esac
+}
+
+# Allocate STEP_COUNT / STEP_NAME and record notify assignments for a step.
+# $1: optional item expr (empty to skip name/notify lookup), $2: yaml, $3: default name, $4: 'override' to honour item.name
+prepare_step() {
+    _ps_item=$1
+    _ps_yaml=$2
+    _ps_default=$3
+    _ps_mode=${4:-override}
+
+    if [ -n "$_ps_item" ]; then
+        read_notify_list "${_ps_item}.notify" "$_ps_yaml"
+        if [ "$_ps_mode" = 'override' ] && [ "$(ysh_type "${_ps_item}.name" "$_ps_yaml")" = 'string' ]; then
+            _ps_base=$(ysh_scalar "${_ps_item}.name" "$_ps_yaml")
+            [ -n "$_ps_base" ] || die "${_ps_item}.name must not be empty"
+        else
+            _ps_base=$_ps_default
+        fi
+    else
+        : >"$COMPILE_DIR/step_notify.tmp"
+        _ps_base=$_ps_default
+    fi
+
+    STEP_COUNT=$((STEP_COUNT + 1))
+    STEP_NAME=$(register_step_name "$_ps_base")
+}
+
+emit_step() {
+    _es_qname=$(sh_quote "$STEP_NAME")
+    {
+        printf 'if step_select %s; then\n' "$_es_qname"
+        printf '    if step_check_%s >/dev/null; then\n' "$STEP_COUNT"
+        printf '        printf '\''[ok] %%s\\n'\'' %s\n' "$_es_qname"
+        printf '    elif step_should_apply %s; then\n' "$_es_qname"
+        printf '        step_begin %s\n' "$_es_qname"
+        printf '        step_apply_%s\n' "$STEP_COUNT"
+        printf "        step_finish 'changed' %s\n" "$_es_qname"
+        if [ -s "$COMPILE_DIR/step_notify.tmp" ]; then
+            while IFS= read -r _es_line; do
+                printf '        %s\n' "$_es_line"
+            done <"$COMPILE_DIR/step_notify.tmp"
+        fi
+        printf '    fi\n'
+        printf 'fi\n\n'
+    } >>"$COMPILE_DIR/calls.sh"
+}
+
+load_handlers() {
+    _lh_yaml=$1
+    _lh_type=$(ysh_type '.handlers' "$_lh_yaml")
+    [ "$_lh_type" = 'null' ] && return 0
+    [ "$_lh_type" = 'mapping' ] || die 'handlers must be a mapping'
+
+    _lh_idx=0
+    ysh_keys '.handlers' "$_lh_yaml" >"$COMPILE_DIR/handler_keys.txt"
+    while IFS= read -r _lh_name; do
+        [ -n "$_lh_name" ] || continue
+        _lh_idx=$((_lh_idx + 1))
+        _lh_kexpr=".handlers$(ysh_key "$_lh_name")"
+        [ "$(ysh_type "$_lh_kexpr" "$_lh_yaml")" = 'mapping' ] || die "handler '$_lh_name' must be a mapping"
+        check_allowed_keys "$_lh_kexpr" "$_lh_yaml" "handler '$_lh_name'" 'apply'
+        [ "$(ysh_type "${_lh_kexpr}.apply" "$_lh_yaml")" = 'string' ] \
+            || die "handler '$_lh_name' requires an 'apply' command string"
+
+        _lh_id=$(safe_id "$_lh_name")
+        if grep -Fqx -- "$_lh_id" "$COMPILE_DIR/handler_ids.txt" 2>/dev/null; then
+            _lh_id="${_lh_id}_${_lh_idx}"
+        fi
+        printf '%s\n' "$_lh_id" >>"$COMPILE_DIR/handler_ids.txt"
+        printf '%s\t%s\t%s\n' "$_lh_idx" "$_lh_id" "$_lh_name" >>"$COMPILE_DIR/handlers.tsv"
+
+        ysh_read_raw_file "${_lh_kexpr}.apply" "$_lh_yaml" "$COMPILE_DIR/handler_body_${_lh_idx}.tmp"
+        [ -s "$COMPILE_DIR/handler_body_${_lh_idx}.tmp" ] || die "handler '$_lh_name'.apply must not be empty"
+    done <"$COMPILE_DIR/handler_keys.txt"
+}
+
+emit_pkg_case() {
+    _epc_default=$1
+    _epc_apt=$2
+    _epc_apk=$3
+    _epc_dnf=$4
+    _epc_pacman=$5
+    _epc_brew=$6
+    printf '    pkg_detect\n'
+    printf "    case \"\$PKG_MGR\" in\n"
+    [ -n "$_epc_apt" ] && [ "$_epc_apt" != "$_epc_default" ] && printf '        apt) _p=%s ;;\n' "$(sh_quote "$_epc_apt")"
+    [ -n "$_epc_apk" ] && [ "$_epc_apk" != "$_epc_default" ] && printf '        apk) _p=%s ;;\n' "$(sh_quote "$_epc_apk")"
+    [ -n "$_epc_dnf" ] && [ "$_epc_dnf" != "$_epc_default" ] && printf '        dnf) _p=%s ;;\n' "$(sh_quote "$_epc_dnf")"
+    [ -n "$_epc_pacman" ] && [ "$_epc_pacman" != "$_epc_default" ] && printf '        pacman) _p=%s ;;\n' "$(sh_quote "$_epc_pacman")"
+    [ -n "$_epc_brew" ] && [ "$_epc_brew" != "$_epc_default" ] && printf '        brew) _p=%s ;;\n' "$(sh_quote "$_epc_brew")"
+    printf '        *) _p=%s ;;\n' "$(sh_quote "$_epc_default")"
+    printf '    esac\n'
+}
+
+compile_packages() {
+    _cp_yaml=$1
+    [ "$(ysh_type '.packages' "$_cp_yaml")" = 'sequence' ] || die 'packages must be a list'
+
+    NEED_PKG=1
+    _cp_len=$(ysh_len '.packages' "$_cp_yaml")
+    _cp_i=0
+    while [ "$_cp_i" -lt "$_cp_len" ]; do
+        _cp_item=".packages[${_cp_i}]"
+        _cp_itype=$(ysh_type "$_cp_item" "$_cp_yaml")
+        _cp_apt=''; _cp_apk=''; _cp_dnf=''; _cp_pacman=''; _cp_brew=''
+
+        case "$_cp_itype" in
+            string)
+                _cp_name=$(ysh_scalar "$_cp_item" "$_cp_yaml")
+                [ -n "$_cp_name" ] || die "packages[$_cp_i] must not be empty"
+                prepare_step '' "$_cp_yaml" "package:$_cp_name" 'fixed'
+                ;;
+            mapping)
+                check_allowed_keys "$_cp_item" "$_cp_yaml" "packages[$_cp_i]" 'name apt apk dnf pacman brew notify'
+                [ "$(ysh_type "${_cp_item}.name" "$_cp_yaml")" = 'string' ] \
+                    || die "packages[$_cp_i] mapping requires 'name'"
+                _cp_name=$(ysh_scalar "${_cp_item}.name" "$_cp_yaml")
+                [ -n "$_cp_name" ] || die "packages[$_cp_i].name must not be empty"
+                for _cp_mgr in apt apk dnf pacman brew; do
+                    _cp_mt=$(ysh_type "${_cp_item}.${_cp_mgr}" "$_cp_yaml")
+                    if [ "$_cp_mt" = 'string' ]; then
+                        _cp_mv=$(ysh_scalar "${_cp_item}.${_cp_mgr}" "$_cp_yaml")
+                        case "$_cp_mgr" in
+                            apt) _cp_apt=$_cp_mv ;;
+                            apk) _cp_apk=$_cp_mv ;;
+                            dnf) _cp_dnf=$_cp_mv ;;
+                            pacman) _cp_pacman=$_cp_mv ;;
+                            brew) _cp_brew=$_cp_mv ;;
+                        esac
+                    elif [ "$_cp_mt" != 'null' ]; then
+                        die "packages[$_cp_i].$_cp_mgr must be a string"
+                    fi
+                done
+                prepare_step "$_cp_item" "$_cp_yaml" "package:$_cp_name" 'fixed'
+                ;;
+            *)
+                die "packages[$_cp_i] must be a string or mapping"
+                ;;
+        esac
+
+        _cp_has_diff=0
+        for _cp_ov in "$_cp_apt" "$_cp_apk" "$_cp_dnf" "$_cp_pacman" "$_cp_brew"; do
+            if [ -n "$_cp_ov" ] && [ "$_cp_ov" != "$_cp_name" ]; then
+                _cp_has_diff=1
+            fi
+        done
+
+        if [ "$_cp_has_diff" -eq 1 ]; then
+            {
+                printf 'step_check_%s() {\n' "$STEP_COUNT"
+                emit_pkg_case "$_cp_name" "$_cp_apt" "$_cp_apk" "$_cp_dnf" "$_cp_pacman" "$_cp_brew"
+                printf "    pkg_has \"\$_p\"\n"
+                printf '}\n\n'
+                printf 'step_apply_%s() {\n' "$STEP_COUNT"
+                emit_pkg_case "$_cp_name" "$_cp_apt" "$_cp_apk" "$_cp_dnf" "$_cp_pacman" "$_cp_brew"
+                printf "    pkg_install \"\$_p\"\n"
+                printf '}\n\n'
+            } >>"$COMPILE_DIR/steps.sh"
+        else
+            _cp_q=$(sh_quote "$_cp_name")
+            {
+                printf 'step_check_%s() {\n' "$STEP_COUNT"
+                printf '    pkg_has %s\n' "$_cp_q"
+                printf '}\n\n'
+                printf 'step_apply_%s() {\n' "$STEP_COUNT"
+                printf '    pkg_install %s\n' "$_cp_q"
+                printf '}\n\n'
+            } >>"$COMPILE_DIR/steps.sh"
+        fi
+        emit_step
+        _cp_i=$((_cp_i + 1))
+    done
+}
+
+compile_dirs() {
+    _cd_yaml=$1
+    [ "$(ysh_type '.dirs' "$_cd_yaml")" = 'sequence' ] || die 'dirs must be a list'
+
+    _cd_len=$(ysh_len '.dirs' "$_cd_yaml")
+    _cd_i=0
+    while [ "$_cd_i" -lt "$_cd_len" ]; do
+        _cd_item=".dirs[${_cd_i}]"
+        [ "$(ysh_type "$_cd_item" "$_cd_yaml")" = 'mapping' ] || die "dirs[$_cd_i] must be a mapping"
+        check_allowed_keys "$_cd_item" "$_cd_yaml" "dirs[$_cd_i]" 'name path mode owner notify'
+        [ "$(ysh_type "${_cd_item}.path" "$_cd_yaml")" = 'string' ] || die "dirs[$_cd_i] requires 'path'"
+
+        _cd_path=$(ysh_scalar "${_cd_item}.path" "$_cd_yaml")
+        [ -n "$_cd_path" ] || die "dirs[$_cd_i].path must not be empty"
+        _cd_qp=$(sh_quote_path "$_cd_path")
+
+        _cd_mode=''; _cd_norm_mode=''
+        _cd_mtype=$(ysh_type "${_cd_item}.mode" "$_cd_yaml")
+        if [ "$_cd_mtype" = 'string' ] || [ "$_cd_mtype" = 'integer' ]; then
+            _cd_mode=$(ysh_scalar "${_cd_item}.mode" "$_cd_yaml")
+            _cd_norm_mode=$(normalize_mode "$_cd_mode")
+            NEED_PATH_MODE=1
+        elif [ "$_cd_mtype" != 'null' ]; then
+            die "dirs[$_cd_i].mode must be an octal mode string (e.g. \"0750\")"
+        fi
+
+        _cd_owner=''
+        _cd_otype=$(ysh_type "${_cd_item}.owner" "$_cd_yaml")
+        if [ "$_cd_otype" = 'string' ]; then
+            _cd_owner=$(ysh_scalar "${_cd_item}.owner" "$_cd_yaml")
+            NEED_PATH_OWNER=1
+        elif [ "$_cd_otype" != 'null' ]; then
+            die "dirs[$_cd_i].owner must be a string"
+        fi
+
+        prepare_step "$_cd_item" "$_cd_yaml" "dir:$_cd_path"
+
+        {
+            printf 'step_check_%s() {\n' "$STEP_COUNT"
+            if [ -n "$_cd_norm_mode" ] || [ -n "$_cd_owner" ]; then
+                printf '    [ -d %s ] || return 1\n' "$_cd_qp"
+            else
+                printf '    [ -d %s ]\n' "$_cd_qp"
+            fi
+            if [ -n "$_cd_norm_mode" ]; then
+                if [ -n "$_cd_owner" ]; then
+                    printf "    [ \"\$(path_mode %s)\" = %s ] || return 1\n" "$_cd_qp" "$(sh_quote "$_cd_norm_mode")"
+                else
+                    printf "    [ \"\$(path_mode %s)\" = %s ]\n" "$_cd_qp" "$(sh_quote "$_cd_norm_mode")"
+                fi
+            fi
+            if [ -n "$_cd_owner" ]; then
+                printf '    path_has_owner %s %s\n' "$_cd_qp" "$(sh_quote "$_cd_owner")"
+            fi
+            printf '}\n\n'
+
+            printf 'step_apply_%s() {\n' "$STEP_COUNT"
+            printf '    mkdir -p %s\n' "$_cd_qp"
+            if [ -n "$_cd_mode" ]; then
+                printf '    chmod %s %s\n' "$(sh_quote "$_cd_mode")" "$_cd_qp"
+            fi
+            if [ -n "$_cd_owner" ]; then
+                printf '    chown %s %s\n' "$(sh_quote "$_cd_owner")" "$_cd_qp"
+            fi
+            printf '}\n\n'
+        } >>"$COMPILE_DIR/steps.sh"
+
+        emit_step
+        _cd_i=$((_cd_i + 1))
+    done
+}
+
+compile_files() {
+    _cf_yaml=$1
+    [ "$(ysh_type '.files' "$_cf_yaml")" = 'sequence' ] || die 'files must be a list'
+
+    NEED_WRITE_FILE=1
+    NEED_PATH_MODE=1
+    _cf_len=$(ysh_len '.files' "$_cf_yaml")
+    _cf_i=0
+    while [ "$_cf_i" -lt "$_cf_len" ]; do
+        _cf_item=".files[${_cf_i}]"
+        [ "$(ysh_type "$_cf_item" "$_cf_yaml")" = 'mapping' ] || die "files[$_cf_i] must be a mapping"
+        check_allowed_keys "$_cf_item" "$_cf_yaml" "files[$_cf_i]" 'name path content src mode owner notify'
+        [ "$(ysh_type "${_cf_item}.path" "$_cf_yaml")" = 'string' ] || die "files[$_cf_i] requires 'path'"
+
+        _cf_path=$(ysh_scalar "${_cf_item}.path" "$_cf_yaml")
+        [ -n "$_cf_path" ] || die "files[$_cf_i].path must not be empty"
+        _cf_qp=$(sh_quote_path "$_cf_path")
+
+        _cf_ctype=$(ysh_type "${_cf_item}.content" "$_cf_yaml")
+        _cf_stype=$(ysh_type "${_cf_item}.src" "$_cf_yaml")
+        if [ "$_cf_ctype" != 'null' ] && [ "$_cf_stype" != 'null' ]; then
+            die "files[$_cf_i] cannot specify both 'content' and 'src'"
+        fi
+        if [ "$_cf_ctype" = 'null' ] && [ "$_cf_stype" = 'null' ]; then
+            die "files[$_cf_i] must specify either 'content' or 'src'"
+        fi
+
+        _cf_body="$COMPILE_DIR/file_body.tmp"
+        if [ "$_cf_stype" != 'null' ]; then
+            [ "$_cf_stype" = 'string' ] || die "files[$_cf_i].src must be a string"
+            _cf_src_rel=$(ysh_scalar "${_cf_item}.src" "$_cf_yaml")
+            _cf_src_full=$(resolve_rel_path "$RECIPE_DIR" "$_cf_src_rel")
+            [ -f "$_cf_src_full" ] && [ -r "$_cf_src_full" ] || die "files[$_cf_i].src not readable: $_cf_src_full"
+            if has_secret_pattern "$_cf_src_full"; then
+                die "secret guardrail: hardcoded secret or private key in '$_cf_src_full'; pass it via strapped.env_required and reference \${VAR:?missing} in steps, handlers, or strap params (files and lines stay literal)"
+            fi
+            cp "$_cf_src_full" "$_cf_body"
+        else
+            [ "$_cf_ctype" = 'string' ] || die "files[$_cf_i].content must be a string"
+            ysh_read_raw_file "${_cf_item}.content" "$_cf_yaml" "$_cf_body"
+        fi
+
+        _cf_mode=''; _cf_norm_mode=''
+        _cf_mtype=$(ysh_type "${_cf_item}.mode" "$_cf_yaml")
+        if [ "$_cf_mtype" = 'string' ] || [ "$_cf_mtype" = 'integer' ]; then
+            _cf_mode=$(ysh_scalar "${_cf_item}.mode" "$_cf_yaml")
+            _cf_norm_mode=$(normalize_mode "$_cf_mode")
+        elif [ "$_cf_mtype" != 'null' ]; then
+            die "files[$_cf_i].mode must be an octal mode string (e.g. \"0644\")"
+        fi
+
+        _cf_owner=''
+        _cf_otype=$(ysh_type "${_cf_item}.owner" "$_cf_yaml")
+        if [ "$_cf_otype" = 'string' ]; then
+            _cf_owner=$(ysh_scalar "${_cf_item}.owner" "$_cf_yaml")
+            NEED_PATH_OWNER=1
+        elif [ "$_cf_otype" != 'null' ]; then
+            die "files[$_cf_i].owner must be a string"
+        fi
+
+        prepare_step "$_cf_item" "$_cf_yaml" "file:$_cf_path"
+        _cf_delim=$(heredoc_delim_for_file "$STEP_COUNT" "$_cf_body")
+
+        {
+            printf 'step_content_%s() {\n' "$STEP_COUNT"
+            printf "    cat <<'%s'\n" "$_cf_delim"
+            cat "$_cf_body"
+            if [ -s "$_cf_body" ] && [ "$(tail -c 1 "$_cf_body" | wc -l)" -eq 0 ]; then
+                printf '\n'
+            fi
+            printf '%s\n' "$_cf_delim"
+            printf '}\n\n'
+
+            printf 'step_check_%s() {\n' "$STEP_COUNT"
+            printf '    [ -f %s ] || return 1\n' "$_cf_qp"
+            if [ -n "$_cf_norm_mode" ]; then
+                printf "    [ \"\$(path_mode %s)\" = %s ] || return 1\n" "$_cf_qp" "$(sh_quote "$_cf_norm_mode")"
+            fi
+            if [ -n "$_cf_owner" ]; then
+                printf '    path_has_owner %s %s || return 1\n' "$_cf_qp" "$(sh_quote "$_cf_owner")"
+            fi
+            printf '    step_content_%s | cmp -s - %s\n' "$STEP_COUNT" "$_cf_qp"
+            printf '}\n\n'
+
+            printf 'step_apply_%s() {\n' "$STEP_COUNT"
+            printf '    step_content_%s | write_file_atomic %s %s %s\n' \
+                "$STEP_COUNT" "$_cf_qp" "$(sh_quote "$_cf_mode")" "$(sh_quote "$_cf_owner")"
+            printf '}\n\n'
+        } >>"$COMPILE_DIR/steps.sh"
+
+        emit_step
+        _cf_i=$((_cf_i + 1))
+    done
+}
+
+compile_lines() {
+    _cl_yaml=$1
+    [ "$(ysh_type '.lines' "$_cl_yaml")" = 'sequence' ] || die 'lines must be a list'
+
+    NEED_APPEND_LINE=1
+    _cl_len=$(ysh_len '.lines' "$_cl_yaml")
+    _cl_i=0
+    while [ "$_cl_i" -lt "$_cl_len" ]; do
+        _cl_item=".lines[${_cl_i}]"
+        [ "$(ysh_type "$_cl_item" "$_cl_yaml")" = 'mapping' ] || die "lines[$_cl_i] must be a mapping"
+        check_allowed_keys "$_cl_item" "$_cl_yaml" "lines[$_cl_i]" 'name path line notify'
+        [ "$(ysh_type "${_cl_item}.path" "$_cl_yaml")" = 'string' ] || die "lines[$_cl_i] requires 'path'"
+        [ "$(ysh_type "${_cl_item}[\"line\"]" "$_cl_yaml")" = 'string' ] || die "lines[$_cl_i] requires 'line'"
+
+        _cl_path=$(ysh_scalar "${_cl_item}.path" "$_cl_yaml")
+        [ -n "$_cl_path" ] || die "lines[$_cl_i].path must not be empty"
+
+        ysh_read_raw_file "${_cl_item}[\"line\"]" "$_cl_yaml" "$COMPILE_DIR/line_val.tmp"
+        if [ "$(wc -l <"$COMPILE_DIR/line_val.tmp")" -gt 0 ]; then
+            die "lines[$_cl_i].line must be a single line (no newlines)"
+        fi
+        _cl_line=$(cat "$COMPILE_DIR/line_val.tmp")
+
+        _cl_qp=$(sh_quote_path "$_cl_path")
+        _cl_ql=$(sh_quote "$_cl_line")
+        prepare_step "$_cl_item" "$_cl_yaml" "line:$_cl_path"
+
+        {
+            printf 'step_check_%s() {\n' "$STEP_COUNT"
+            printf '    [ -f %s ] && grep -Fqx -- %s %s\n' "$_cl_qp" "$_cl_ql" "$_cl_qp"
+            printf '}\n\n'
+            printf 'step_apply_%s() {\n' "$STEP_COUNT"
+            printf '    append_line %s %s\n' "$_cl_qp" "$_cl_ql"
+            printf '}\n\n'
+        } >>"$COMPILE_DIR/steps.sh"
+
+        emit_step
+        _cl_i=$((_cl_i + 1))
+    done
+}
+
+compile_symlinks() {
+    _cs_yaml=$1
+    [ "$(ysh_type '.symlinks' "$_cs_yaml")" = 'sequence' ] || die 'symlinks must be a list'
+
+    _cs_len=$(ysh_len '.symlinks' "$_cs_yaml")
+    _cs_i=0
+    while [ "$_cs_i" -lt "$_cs_len" ]; do
+        _cs_item=".symlinks[${_cs_i}]"
+        [ "$(ysh_type "$_cs_item" "$_cs_yaml")" = 'mapping' ] || die "symlinks[$_cs_i] must be a mapping"
+        check_allowed_keys "$_cs_item" "$_cs_yaml" "symlinks[$_cs_i]" 'name src dest notify'
+        [ "$(ysh_type "${_cs_item}.src" "$_cs_yaml")" = 'string' ] || die "symlinks[$_cs_i] requires 'src'"
+        [ "$(ysh_type "${_cs_item}.dest" "$_cs_yaml")" = 'string' ] || die "symlinks[$_cs_i] requires 'dest'"
+
+        _cs_src=$(ysh_scalar "${_cs_item}.src" "$_cs_yaml")
+        _cs_dest=$(ysh_scalar "${_cs_item}.dest" "$_cs_yaml")
+        [ -n "$_cs_src" ] || die "symlinks[$_cs_i].src must not be empty"
+        [ -n "$_cs_dest" ] || die "symlinks[$_cs_i].dest must not be empty"
+
+        _cs_qsrc=$(sh_quote_path "$_cs_src")
+        _cs_qdest=$(sh_quote_path "$_cs_dest")
+        prepare_step "$_cs_item" "$_cs_yaml" "symlink:$_cs_dest"
+
+        {
+            printf 'step_check_%s() {\n' "$STEP_COUNT"
+            printf "    [ -L %s ] && [ \"\$(readlink %s)\" = %s ]\n" "$_cs_qdest" "$_cs_qdest" "$_cs_qsrc"
+            printf '}\n\n'
+            printf 'step_apply_%s() {\n' "$STEP_COUNT"
+            printf "    mkdir -p \"\$(dirname %s)\"\n" "$_cs_qdest"
+            printf '    ln -sfn %s %s\n' "$_cs_qsrc" "$_cs_qdest"
+            printf '}\n\n'
+        } >>"$COMPILE_DIR/steps.sh"
+
+        emit_step
+        _cs_i=$((_cs_i + 1))
+    done
+}
+
+compile_git() {
+    _cg_yaml=$1
+    [ "$(ysh_type '.git' "$_cg_yaml")" = 'sequence' ] || die 'git must be a list'
+
+    NEED_GIT_SYNC=1
+    _cg_len=$(ysh_len '.git' "$_cg_yaml")
+    _cg_i=0
+    while [ "$_cg_i" -lt "$_cg_len" ]; do
+        _cg_item=".git[${_cg_i}]"
+        [ "$(ysh_type "$_cg_item" "$_cg_yaml")" = 'mapping' ] || die "git[$_cg_i] must be a mapping"
+        check_allowed_keys "$_cg_item" "$_cg_yaml" "git[$_cg_i]" 'name repo dest ref notify'
+        [ "$(ysh_type "${_cg_item}.repo" "$_cg_yaml")" = 'string' ] || die "git[$_cg_i] requires 'repo'"
+        [ "$(ysh_type "${_cg_item}.dest" "$_cg_yaml")" = 'string' ] || die "git[$_cg_i] requires 'dest'"
+
+        _cg_repo=$(ysh_scalar "${_cg_item}.repo" "$_cg_yaml")
+        _cg_dest=$(ysh_scalar "${_cg_item}.dest" "$_cg_yaml")
+        [ -n "$_cg_repo" ] || die "git[$_cg_i].repo must not be empty"
+        [ -n "$_cg_dest" ] || die "git[$_cg_i].dest must not be empty"
+
+        _cg_ref=''
+        if [ "$(ysh_scalar "${_cg_item} | has(\"ref\")" "$_cg_yaml")" = 'true' ]; then
+            _cg_rtype=$(ysh_type "${_cg_item}[\"ref\"]" "$_cg_yaml")
+            if [ "$_cg_rtype" = 'string' ]; then
+                _cg_ref=$(ysh_scalar "${_cg_item}[\"ref\"]" "$_cg_yaml")
+                if [ -n "$_cg_ref" ]; then
+                    NEED_GIT_REF=1
+                fi
+            elif [ "$_cg_rtype" != 'null' ]; then
+                die "git[$_cg_i].ref must be a string"
+            fi
+        fi
+
+        _cg_qrepo=$(sh_quote "$_cg_repo")
+        _cg_qdest=$(sh_quote_path "$_cg_dest")
+        _cg_qref=$(sh_quote "$_cg_ref")
+        prepare_step "$_cg_item" "$_cg_yaml" "git:$_cg_dest"
+
+        {
+            printf 'step_check_%s() {\n' "$STEP_COUNT"
+            if [ -n "$_cg_ref" ]; then
+                printf '    git_at_ref %s %s\n' "$_cg_qdest" "$_cg_qref"
+            else
+                printf '    [ -d %s/.git ]\n' "$_cg_qdest"
+            fi
+            printf '}\n\n'
+            printf 'step_apply_%s() {\n' "$STEP_COUNT"
+            printf '    git_sync %s %s %s\n' "$_cg_qrepo" "$_cg_qdest" "$_cg_qref"
+            printf '}\n\n'
+        } >>"$COMPILE_DIR/steps.sh"
+
+        emit_step
+        _cg_i=$((_cg_i + 1))
+    done
+}
+
+compile_services() {
+    _cv_yaml=$1
+    [ "$(ysh_type '.services' "$_cv_yaml")" = 'sequence' ] || die 'services must be a list'
+
+    NEED_SVC=1
+    _cv_len=$(ysh_len '.services' "$_cv_yaml")
+    _cv_i=0
+    while [ "$_cv_i" -lt "$_cv_len" ]; do
+        _cv_item=".services[${_cv_i}]"
+        [ "$(ysh_type "$_cv_item" "$_cv_yaml")" = 'mapping' ] || die "services[$_cv_i] must be a mapping"
+        check_allowed_keys "$_cv_item" "$_cv_yaml" "services[$_cv_i]" 'name state notify'
+        [ "$(ysh_type "${_cv_item}.name" "$_cv_yaml")" = 'string' ] || die "services[$_cv_i] requires 'name'"
+
+        _cv_name=$(ysh_scalar "${_cv_item}.name" "$_cv_yaml")
+        [ -n "$_cv_name" ] || die "services[$_cv_i].name must not be empty"
+
+        _cv_state='running'
+        _cv_stype=$(ysh_type "${_cv_item}.state" "$_cv_yaml")
+        if [ "$_cv_stype" = 'string' ]; then
+            _cv_state=$(ysh_scalar "${_cv_item}.state" "$_cv_yaml")
+        elif [ "$_cv_stype" != 'null' ]; then
+            die "services[$_cv_i].state must be a string"
+        fi
+        case "$_cv_state" in
+            running|started|stopped|enabled|disabled) ;;
+            *) die "services[$_cv_i].state must be running, started, stopped, enabled, or disabled (got '$_cv_state')" ;;
+        esac
+
+        prepare_step "$_cv_item" "$_cv_yaml" "service:$_cv_name" 'fixed'
+
+        {
+            printf 'step_check_%s() {\n' "$STEP_COUNT"
+            printf '    svc_check %s %s\n' "$(sh_quote "$_cv_name")" "$(sh_quote "$_cv_state")"
+            printf '}\n\n'
+            printf 'step_apply_%s() {\n' "$STEP_COUNT"
+            printf '    svc_apply %s %s\n' "$(sh_quote "$_cv_name")" "$(sh_quote "$_cv_state")"
+            printf '}\n\n'
+        } >>"$COMPILE_DIR/steps.sh"
+
+        emit_step
+        _cv_i=$((_cv_i + 1))
+    done
+}
+
+emit_deps_checks() {
+    _edc_expr=$1
+    _edc_yaml=$2
+    _edc_step=$3
+    _edc_type=$(ysh_type "$_edc_expr" "$_edc_yaml")
+    [ "$_edc_type" = 'null' ] && return 0
+    [ "$_edc_type" = 'sequence' ] || die "deps for '$_edc_step' must be a list of command names"
+
+    _edc_len=$(ysh_len "$_edc_expr" "$_edc_yaml")
+    _edc_i=0
+    while [ "$_edc_i" -lt "$_edc_len" ]; do
+        [ "$(ysh_type "${_edc_expr}[${_edc_i}]" "$_edc_yaml")" = 'string' ] \
+            || die "deps[$_edc_i] for '$_edc_step' must be a string"
+        _edc_cmd=$(ysh_scalar "${_edc_expr}[${_edc_i}]" "$_edc_yaml")
+        [ -n "$_edc_cmd" ] || die "deps[$_edc_i] for '$_edc_step' must not be empty"
+        NEED_REQUIRE_CMD=1
+        printf '    require_cmd %s %s\n' "$(sh_quote "$_edc_cmd")" "$(sh_quote "$_edc_step")"
+        _edc_i=$((_edc_i + 1))
+    done
+}
+
+compile_steps() {
+    _ct_yaml=$1
+    [ "$(ysh_type '.steps' "$_ct_yaml")" = 'sequence' ] || die 'steps must be a list'
+
+    _ct_len=$(ysh_len '.steps' "$_ct_yaml")
+    _ct_i=0
+    while [ "$_ct_i" -lt "$_ct_len" ]; do
+        _ct_item=".steps[${_ct_i}]"
+        [ "$(ysh_type "$_ct_item" "$_ct_yaml")" = 'mapping' ] || die "steps[$_ct_i] must be a mapping"
+        check_allowed_keys "$_ct_item" "$_ct_yaml" "steps[$_ct_i]" 'name check apply deps notify'
+        [ "$(ysh_type "${_ct_item}.name" "$_ct_yaml")" = 'string' ] || die "steps[$_ct_i] requires 'name'"
+        [ "$(ysh_type "${_ct_item}.check" "$_ct_yaml")" = 'string' ] || die "steps[$_ct_i] requires 'check'"
+        [ "$(ysh_type "${_ct_item}.apply" "$_ct_yaml")" = 'string' ] || die "steps[$_ct_i] requires 'apply'"
+
+        _ct_name=$(ysh_scalar "${_ct_item}.name" "$_ct_yaml")
+        [ -n "$_ct_name" ] || die "steps[$_ct_i].name must not be empty"
+
+        ysh_read_raw_file "${_ct_item}.check" "$_ct_yaml" "$COMPILE_DIR/step_check.tmp"
+        ysh_read_raw_file "${_ct_item}.apply" "$_ct_yaml" "$COMPILE_DIR/step_apply.tmp"
+        [ -s "$COMPILE_DIR/step_check.tmp" ] || die "steps[$_ct_i].check must not be empty"
+        [ -s "$COMPILE_DIR/step_apply.tmp" ] || die "steps[$_ct_i].apply must not be empty"
+
+        prepare_step "$_ct_item" "$_ct_yaml" "$_ct_name"
+
+        {
+            printf 'step_check_%s() {\n' "$STEP_COUNT"
+            indent_body <"$COMPILE_DIR/step_check.tmp"
+            printf '}\n\n'
+            printf 'step_apply_%s() {\n' "$STEP_COUNT"
+            emit_deps_checks "${_ct_item}.deps" "$_ct_yaml" "$STEP_NAME"
+            indent_body <"$COMPILE_DIR/step_apply.tmp"
+            printf '}\n\n'
+        } >>"$COMPILE_DIR/steps.sh"
+
+        emit_step
+        _ct_i=$((_ct_i + 1))
+    done
+}
+
+# If $1 is ${VAR} or ${VAR:?...} and VAR is in env_required.txt, emit "${VAR}"; else sh_quote $1.
+quote_strap_param() {
+    _qsp_val=$1
+    case "$_qsp_val" in
+        "\${"*"}")
+            _qsp_inner=${_qsp_val#"\${"}
+            _qsp_inner=${_qsp_inner%"}"}
+            case "$_qsp_inner" in
+                *'}'*) ;;
+                *)
+                    _qsp_var=${_qsp_inner%%:*}
+                    _qsp_var=${_qsp_var%%\?*}
+                    if is_valid_ident "$_qsp_var" \
+                        && grep -Fqx -- "$_qsp_var" "$COMPILE_DIR/env_required.txt" 2>/dev/null; then
+                        case "$_qsp_inner" in
+                            "$_qsp_var"|"$_qsp_var":\?*|"$_qsp_var"\?*)
+                                printf "\"\${%s}\"" "$_qsp_var"
+                                return 0
+                                ;;
+                        esac
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
+    sh_quote "$_qsp_val"
+}
+
+# Single-pass substitution of {{param}} and opted-in {{raw:param}} over template $1 -> $2.
+# Never rescans substituted values; validates placeholders against the template itself.
+render_strap_template() {
+    _rst_tpl=$1
+    _rst_out=$2
+    _rst_key=$3
+    awk -v dir="$COMPILE_DIR" -v key="$_rst_key" '
+        function read_all(path,    buf, line, first, rc) {
+            buf = ""
+            first = 1
+            while ((rc = (getline line < path)) > 0) {
+                buf = first ? line : buf "\n" line
+                first = 0
+            }
+            close(path)
+            return buf
+        }
+        BEGIN {
+            pfile = dir "/strap_params.txt"
+            while ((getline p < pfile) > 0) {
+                if (p != "") {
+                    repl["{{" p "}}"] = read_all(dir "/param_q_" p ".tmp")
+                }
+            }
+            close(pfile)
+            rfile = dir "/strap_raw_params.txt"
+            while ((getline rp < rfile) > 0) {
+                if (rp != "") {
+                    repl["{{raw:" rp "}}"] = read_all(dir "/param_r_" rp ".tmp")
+                }
+            }
+            close(rfile)
+        }
+        {
+            line = $0
+            out = ""
+            while ((start = index(line, "{{")) > 0) {
+                out = out substr(line, 1, start - 1)
+                rest = substr(line, start + 2)
+                end = index(rest, "}}")
+                if (end == 0) {
+                    out = out "{{" rest
+                    line = ""
+                    break
+                }
+                tok = "{{" substr(rest, 1, end - 1) "}}"
+                if (tok in repl) {
+                    out = out repl[tok]
+                } else if (substr(tok, 1, 6) == "{{raw:") {
+                    printf "strapped: strap '\''%s'\'': unopted raw placeholder %s (add it to raw_params)\n", key, tok > "/dev/stderr"
+                    exit 2
+                } else {
+                    printf "strapped: strap '\''%s'\'': unknown placeholder %s (declare it in params)\n", key, tok > "/dev/stderr"
+                    exit 2
+                }
+                line = substr(rest, end + 2)
+            }
+            print out line
+        }
+    ' "$_rst_tpl" >"$_rst_out" || exit "$ERR_EXIT"
+}
+
+compile_custom_strap_item() {
+    _ccs_key=$1
+    _ccs_strap_file=$2
+    _ccs_strap_name=$3
+    _ccs_yaml=$4
+    _ccs_item_expr=$5
+
+    [ "$(ysh_type "$_ccs_item_expr" "$_ccs_yaml")" = 'mapping' ] \
+        || die "strap '$_ccs_key' invocation must be a mapping"
+
+    ysh_keys "$_ccs_item_expr" "$_ccs_yaml" >"$COMPILE_DIR/strap_inv_keys.txt"
+    while IFS= read -r _ccs_ik; do
+        [ -n "$_ccs_ik" ] || continue
+        case "$_ccs_ik" in
+            name|notify) continue ;;
+        esac
+        if ! grep -Fqx -- "$_ccs_ik" "$COMPILE_DIR/strap_params.txt" 2>/dev/null; then
+            die "strap '$_ccs_key': unknown parameter '$_ccs_ik'"
+        fi
+    done <"$COMPILE_DIR/strap_inv_keys.txt"
+
+    while IFS= read -r _ccs_p; do
+        [ -n "$_ccs_p" ] || continue
+        _ccs_pexpr="${_ccs_item_expr}$(ysh_key "$_ccs_p")"
+        _ccs_ptype=$(ysh_type "$_ccs_pexpr" "$_ccs_yaml")
+        case "$_ccs_ptype" in
+            null) die "strap '$_ccs_key' is missing required parameter '$_ccs_p'" ;;
+            string|integer|float|boolean) ;;
+            *) die "strap '$_ccs_key' parameter '$_ccs_p' must be a scalar" ;;
+        esac
+
+        ysh_read_raw_file "$_ccs_pexpr" "$_ccs_yaml" "$COMPILE_DIR/param_r_${_ccs_p}.tmp"
+        _ccs_pval=$(cat "$COMPILE_DIR/param_r_${_ccs_p}.tmp")
+        quote_strap_param "$_ccs_pval" >"$COMPILE_DIR/param_q_${_ccs_p}.tmp"
+    done <"$COMPILE_DIR/strap_params.txt"
+
+    render_strap_template "$COMPILE_DIR/strap_check_tpl.tmp" "$COMPILE_DIR/strap_check.tmp" "$_ccs_key"
+    render_strap_template "$COMPILE_DIR/strap_apply_tpl.tmp" "$COMPILE_DIR/strap_apply.tmp" "$_ccs_key"
+
+    prepare_step "$_ccs_item_expr" "$_ccs_yaml" "$_ccs_strap_name"
+
+    {
+        printf 'step_check_%s() {\n' "$STEP_COUNT"
+        indent_body <"$COMPILE_DIR/strap_check.tmp"
+        printf '}\n\n'
+        printf 'step_apply_%s() {\n' "$STEP_COUNT"
+        emit_deps_checks '.deps' "$_ccs_strap_file" "$STEP_NAME"
+        indent_body <"$COMPILE_DIR/strap_apply.tmp"
+        printf '}\n\n'
+    } >>"$COMPILE_DIR/steps.sh"
+
+    emit_step
+}
+
+compile_custom_strap() {
+    _cc_key=$1
+    _cc_yaml=$2
+    _cc_strap_file="${STRAPS_DIR}/${_cc_key}.yml"
+    [ -f "$_cc_strap_file" ] || die "unknown recipe key '$_cc_key' (no local strap found at '$_cc_strap_file')"
+
+    [ "$(ysh_type '.' "$_cc_strap_file")" = 'mapping' ] || die "strap '$_cc_strap_file' must be a YAML mapping"
+    check_allowed_keys '.' "$_cc_strap_file" "strap '$_cc_strap_file'" 'name deps params raw_params check apply'
+    check_recipe_secrets "$_cc_strap_file"
+
+    [ "$(ysh_type '.name' "$_cc_strap_file")" = 'string' ] || die "strap '$_cc_strap_file' requires 'name'"
+    [ "$(ysh_type '.check' "$_cc_strap_file")" = 'string' ] || die "strap '$_cc_strap_file' requires 'check'"
+    [ "$(ysh_type '.apply' "$_cc_strap_file")" = 'string' ] || die "strap '$_cc_strap_file' requires 'apply'"
+
+    _cc_strap_name=$(ysh_scalar '.name' "$_cc_strap_file")
+    [ -n "$_cc_strap_name" ] || die "strap '$_cc_strap_file' name must not be empty"
+
+    ysh_read_raw_file '.check' "$_cc_strap_file" "$COMPILE_DIR/strap_check_tpl.tmp"
+    ysh_read_raw_file '.apply' "$_cc_strap_file" "$COMPILE_DIR/strap_apply_tpl.tmp"
+
+    : >"$COMPILE_DIR/strap_params.txt"
+    _cc_ptype=$(ysh_type '.params' "$_cc_strap_file")
+    if [ "$_cc_ptype" = 'sequence' ]; then
+        _cc_plen=$(ysh_len '.params' "$_cc_strap_file")
+        _cc_pi=0
+        while [ "$_cc_pi" -lt "$_cc_plen" ]; do
+            [ "$(ysh_type ".params[${_cc_pi}]" "$_cc_strap_file")" = 'string' ] \
+                || die "strap '$_cc_strap_file' params[$_cc_pi] must be a string"
+            _cc_p=$(ysh_scalar ".params[${_cc_pi}]" "$_cc_strap_file")
+            is_valid_ident "$_cc_p" || die "strap '$_cc_strap_file': invalid param name '$_cc_p' (must be a shell identifier)"
+            printf '%s\n' "$_cc_p" >>"$COMPILE_DIR/strap_params.txt"
+            _cc_pi=$((_cc_pi + 1))
+        done
+    elif [ "$_cc_ptype" != 'null' ]; then
+        die "strap '$_cc_strap_file' params must be a list"
+    fi
+
+    : >"$COMPILE_DIR/strap_raw_params.txt"
+    _cc_rptype=$(ysh_type '.raw_params' "$_cc_strap_file")
+    if [ "$_cc_rptype" = 'sequence' ]; then
+        _cc_rplen=$(ysh_len '.raw_params' "$_cc_strap_file")
+        _cc_rpi=0
+        while [ "$_cc_rpi" -lt "$_cc_rplen" ]; do
+            [ "$(ysh_type ".raw_params[${_cc_rpi}]" "$_cc_strap_file")" = 'string' ] \
+                || die "strap '$_cc_strap_file' raw_params[$_cc_rpi] must be a string"
+            _cc_rp=$(ysh_scalar ".raw_params[${_cc_rpi}]" "$_cc_strap_file")
+            is_valid_ident "$_cc_rp" || die "strap '$_cc_strap_file': invalid raw_param name '$_cc_rp' (must be a shell identifier)"
+            printf '%s\n' "$_cc_rp" >>"$COMPILE_DIR/strap_raw_params.txt"
+            _cc_rpi=$((_cc_rpi + 1))
+        done
+    elif [ "$_cc_rptype" != 'null' ]; then
+        die "strap '$_cc_strap_file' raw_params must be a list"
+    fi
+
+    _cc_kexpr=".$(ysh_key "$_cc_key")"
+    _cc_val_type=$(ysh_type "$_cc_kexpr" "$_cc_yaml")
+    case "$_cc_val_type" in
+        mapping)
+            compile_custom_strap_item "$_cc_key" "$_cc_strap_file" "$_cc_strap_name" "$_cc_yaml" "$_cc_kexpr"
+            ;;
+        sequence)
+            _cc_slen=$(ysh_len "$_cc_kexpr" "$_cc_yaml")
+            _cc_si=0
+            while [ "$_cc_si" -lt "$_cc_slen" ]; do
+                compile_custom_strap_item "$_cc_key" "$_cc_strap_file" "$_cc_strap_name" "$_cc_yaml" "${_cc_kexpr}[${_cc_si}]"
+                _cc_si=$((_cc_si + 1))
+            done
+            ;;
+        *)
+            die "strap '$_cc_key' must be a mapping or list of mappings"
+            ;;
+    esac
+}
+
+compile_recipe() {
+    _cr_recipe=$1
+    [ -f "$_cr_recipe" ] && [ -r "$_cr_recipe" ] || die "recipe not readable: $_cr_recipe"
+    require_ysh
+
+    [ "$(ysh_type '.' "$_cr_recipe")" = 'mapping' ] || die "recipe root must be a YAML mapping: $_cr_recipe"
+    check_recipe_secrets "$_cr_recipe"
+
+    COMPILE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/strapped-compile.XXXXXX") || die 'failed to create temporary directory'
+
+    : >"$COMPILE_DIR/steps.sh"
+    : >"$COMPILE_DIR/calls.sh"
+    : >"$COMPILE_DIR/handlers.tsv"
+    : >"$COMPILE_DIR/handler_ids.txt"
+    : >"$COMPILE_DIR/used_handlers.txt"
+    : >"$COMPILE_DIR/step_names.txt"
+    : >"$COMPILE_DIR/env_required.txt"
+
+    STEP_COUNT=0
+    STEP_NAME=''
+    NEED_PKG=0
+    NEED_PATH_MODE=0
+    NEED_PATH_OWNER=0
+    NEED_WRITE_FILE=0
+    NEED_APPEND_LINE=0
+    NEED_GIT_REF=0
+    NEED_GIT_SYNC=0
+    NEED_SVC=0
+    NEED_REQUIRE_CMD=0
+    NEED_HANDLERS=0
+
+    RECIPE_DIR=$(dirname "$_cr_recipe")
+    _cr_base=$(basename "$_cr_recipe")
+    RECIPE_NAME=${_cr_base%.*}
+    RECIPE_TARGET='any'
+    STRAPS_DIR=$(resolve_rel_path "$RECIPE_DIR" 'straps')
+
+    _cr_hdr_type=$(ysh_type '.strapped' "$_cr_recipe")
+    if [ "$_cr_hdr_type" = 'mapping' ]; then
+        check_allowed_keys '.strapped' "$_cr_recipe" 'strapped' 'name target straps_dir env_required'
+        if [ "$(ysh_type '.strapped.name' "$_cr_recipe")" = 'string' ]; then
+            RECIPE_NAME=$(ysh_scalar '.strapped.name' "$_cr_recipe")
+        fi
+        _cr_ttype=$(ysh_type '.strapped.target' "$_cr_recipe")
+        if [ "$_cr_ttype" = 'string' ]; then
+            RECIPE_TARGET=$(ysh_scalar '.strapped.target' "$_cr_recipe")
+            case "$RECIPE_TARGET" in
+                linux|darwin|any) ;;
+                *) die "strapped.target must be linux, darwin, or any (got '$RECIPE_TARGET')" ;;
+            esac
+        elif [ "$_cr_ttype" != 'null' ]; then
+            die 'strapped.target must be a string'
+        fi
+        _cr_sdtype=$(ysh_type '.strapped.straps_dir' "$_cr_recipe")
+        if [ "$_cr_sdtype" = 'string' ]; then
+            STRAPS_DIR=$(resolve_rel_path "$RECIPE_DIR" "$(ysh_scalar '.strapped.straps_dir' "$_cr_recipe")")
+        elif [ "$_cr_sdtype" != 'null' ]; then
+            die 'strapped.straps_dir must be a string'
+        fi
+        _cr_ertype=$(ysh_type '.strapped.env_required' "$_cr_recipe")
+        if [ "$_cr_ertype" = 'sequence' ]; then
+            _cr_erlen=$(ysh_len '.strapped.env_required' "$_cr_recipe")
+            _cr_eri=0
+            while [ "$_cr_eri" -lt "$_cr_erlen" ]; do
+                [ "$(ysh_type ".strapped.env_required[${_cr_eri}]" "$_cr_recipe")" = 'string' ] \
+                    || die "strapped.env_required[$_cr_eri] must be a string"
+                _cr_var=$(ysh_scalar ".strapped.env_required[${_cr_eri}]" "$_cr_recipe")
+                is_valid_ident "$_cr_var" || die "strapped.env_required: invalid variable name '$_cr_var' (must be a shell identifier)"
+                printf '%s\n' "$_cr_var" >>"$COMPILE_DIR/env_required.txt"
+                _cr_eri=$((_cr_eri + 1))
+            done
+        elif [ "$_cr_ertype" != 'null' ]; then
+            die 'strapped.env_required must be a list of environment variable names'
+        fi
+    elif [ "$_cr_hdr_type" != 'null' ]; then
+        die 'strapped header must be a mapping'
+    fi
+
+    load_handlers "$_cr_recipe"
+
+    ysh_keys '.' "$_cr_recipe" >"$COMPILE_DIR/top_keys.txt"
+    while IFS= read -r _cr_key; do
+        case "$_cr_key" in
+            ''|strapped|handlers) ;;
+            packages) compile_packages "$_cr_recipe" ;;
+            dirs) compile_dirs "$_cr_recipe" ;;
+            files) compile_files "$_cr_recipe" ;;
+            lines) compile_lines "$_cr_recipe" ;;
+            symlinks) compile_symlinks "$_cr_recipe" ;;
+            git) compile_git "$_cr_recipe" ;;
+            services) compile_services "$_cr_recipe" ;;
+            steps) compile_steps "$_cr_recipe" ;;
+            *) compile_custom_strap "$_cr_key" "$_cr_recipe" ;;
+        esac
+    done <"$COMPILE_DIR/top_keys.txt"
+
+    if [ -s "$COMPILE_DIR/used_handlers.txt" ]; then
+        NEED_HANDLERS=1
+    fi
+
+    emit_script "$_cr_base"
+}
+
+# --- CLI entrypoint ---------------------------------------------------------
+
+cli_usage() {
+    cat <<'USAGE'
+Usage: strapped <command> [options]
+
+Commands:
+  compile <recipe.yml> [-o <out.sh>]  Compile a YAML recipe to POSIX /bin/sh
+  diff <recipe.yml> <existing.sh>     Diff compiled output against existing.sh (exit 0 match, 1 diff, 2 error)
+  lint <recipe.yml>                   Compile and check with sh -n and shellcheck -s sh
+
+Options:
+  -V, --version                       Print version
+  -h, --help                          Show this help
+USAGE
+}
+
+cmd_compile() {
+    _cc_recipe=''
+    _cc_out=''
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -o|--output)
+                shift
+                [ $# -gt 0 ] || die 'compile: -o requires an output path'
+                _cc_out=$1
+                ;;
+            -h|--help)
+                cli_usage
+                exit 0
+                ;;
+            -*)
+                die "compile: unknown option: $1"
+                ;;
+            *)
+                if [ -n "$_cc_recipe" ]; then
+                    die "compile: unexpected argument '$1' (expected one recipe path)"
+                fi
+                _cc_recipe=$1
+                ;;
+        esac
+        shift
+    done
+
+    [ -n "$_cc_recipe" ] || die 'compile: missing recipe path (usage: strapped compile <recipe.yml> [-o <out.sh>])'
+
+    if [ -n "$_cc_out" ]; then
+        _cc_dir=$(dirname "$_cc_out")
+        mkdir -p "$_cc_dir"
+        CLI_TMP=$(mktemp "$_cc_dir/.strapped-out.XXXXXX") || die 'compile: failed to create temporary file'
+        compile_recipe "$_cc_recipe" >"$CLI_TMP"
+        chmod 0755 "$CLI_TMP"
+        mv -f "$CLI_TMP" "$_cc_out"
+        CLI_TMP=''
+    else
+        compile_recipe "$_cc_recipe"
+    fi
+}
+
+cmd_diff() {
+    ERR_EXIT=2
+    if [ $# -ne 2 ]; then
+        die 'diff: expected two arguments (usage: strapped diff <recipe.yml> <existing.sh>)'
+    fi
+    _cd_recipe=$1
+    _cd_existing=$2
+    [ -f "$_cd_existing" ] && [ -r "$_cd_existing" ] || die "diff: file not readable: $_cd_existing"
+
+    CLI_TMP=$(mktemp "${TMPDIR:-/tmp}/strapped-diff.XXXXXX") || die 'diff: failed to create temporary file'
+    compile_recipe "$_cd_recipe" >"$CLI_TMP"
+
+    if cmp -s "$_cd_existing" "$CLI_TMP"; then
+        exit 0
+    fi
+    diff -u -L "$_cd_existing" -L "compiled:$(basename "$_cd_recipe")" "$_cd_existing" "$CLI_TMP" || true
+    exit 1
+}
+
+cmd_lint() {
+    if [ $# -ne 1 ]; then
+        die 'lint: expected one recipe path (usage: strapped lint <recipe.yml>)'
+    fi
+    _cl_recipe=$1
+    CLI_TMP=$(mktemp "${TMPDIR:-/tmp}/strapped-lint.XXXXXX") || die 'lint: failed to create temporary file'
+    compile_recipe "$_cl_recipe" >"$CLI_TMP"
+    sh -n "$CLI_TMP"
+    if command -v shellcheck >/dev/null 2>&1; then
+        shellcheck -s sh "$CLI_TMP"
+    else
+        printf 'strapped: warning: shellcheck not found on PATH; skipping shellcheck\n' >&2
+    fi
+}
+
+main() {
+    trap '[ -n "$CLI_TMP" ] && rm -f "$CLI_TMP"; [ -n "$COMPILE_DIR" ] && rm -rf "$COMPILE_DIR"' EXIT
+    if [ $# -eq 0 ]; then
+        cli_usage >&2
+        exit 1
+    fi
+    _m_cmd=$1
+    shift
+    case "$_m_cmd" in
+        compile) cmd_compile "$@" ;;
+        diff) cmd_diff "$@" ;;
+        lint) cmd_lint "$@" ;;
+        -V|-v|--version) printf 'strapped %s\n' "$STRAPPED_VERSION" ;;
+        -h|--help) cli_usage ;;
+        *) die "unknown command: $_m_cmd (try 'strapped --help')" ;;
+    esac
+}
+
+main "$@"

@@ -1,6 +1,0 @@
-strap:
-  namespace: strapped
-  version: v0.1.0
-  description: "base configuration to run strapped.sh"
-  compatability: universal
-

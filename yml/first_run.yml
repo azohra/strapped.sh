@@ -1,8 +1,0 @@
-strapped:
-  repo: https://repo.strapped.azohra.com
-
-bash:
-  echo:
-    - { msg: "Woop woop! strapped.sh is ready to rock." }
-    - { msg: "use flag '--yml /path/to/strapped.yml' to #StayStrapped" }
-    - { msg: "Made with '<3' by Azohra" }
