@@ -6,14 +6,11 @@ STRAPPED_VERSION='2.0.0'
 COMPILE_DIR=''
 CLI_TMP=''
 ERR_EXIT=1
+YSH_VERIFIED=0
 
 die() {
     printf 'strapped: %s\n' "$*" >&2
     exit "$ERR_EXIT"
-}
-
-require_ysh() {
-    command -v ysh >/dev/null 2>&1 || die 'ysh not found on PATH (install azohra/yaml.sh v1.19.0)'
 }
 
 is_valid_ident() {

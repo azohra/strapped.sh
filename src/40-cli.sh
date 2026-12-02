@@ -44,6 +44,7 @@ cmd_compile() {
     done
 
     [ -n "$_cc_recipe" ] || die 'compile: missing recipe path (usage: strapped compile <recipe.yml> [-o <out.sh>])'
+    require_ysh
 
     if [ -n "$_cc_out" ]; then
         _cc_dir=$(dirname "$_cc_out")
@@ -66,6 +67,7 @@ cmd_diff() {
     _cd_recipe=$1
     _cd_existing=$2
     [ -f "$_cd_existing" ] && [ -r "$_cd_existing" ] || die "diff: file not readable: $_cd_existing"
+    require_ysh
 
     CLI_TMP=$(mktemp "${TMPDIR:-/tmp}/strapped-diff.XXXXXX") || die 'diff: failed to create temporary file'
     compile_recipe "$_cd_recipe" >"$CLI_TMP"
@@ -82,6 +84,7 @@ cmd_lint() {
         die 'lint: expected one recipe path (usage: strapped lint <recipe.yml>)'
     fi
     _cl_recipe=$1
+    require_ysh
     CLI_TMP=$(mktemp "${TMPDIR:-/tmp}/strapped-lint.XXXXXX") || die 'lint: failed to create temporary file'
     compile_recipe "$_cl_recipe" >"$CLI_TMP"
     sh -n "$CLI_TMP"

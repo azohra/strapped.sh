@@ -4,6 +4,7 @@
 emit_runtime_pkg() {
     cat <<'EOF'
 PKG_MGR=''
+APT_UPDATED=0
 
 pkg_detect() {
     if [ -n "$PKG_MGR" ]; then
@@ -39,11 +40,17 @@ pkg_has() {
 pkg_install() {
     pkg_detect
     case "$PKG_MGR" in
-        apt) DEBIAN_FRONTEND=noninteractive apt-get install -y "$1" ;;
-        apk) apk add --no-cache "$1" ;;
-        dnf) dnf install -y "$1" ;;
-        pacman) pacman -S --noconfirm --needed "$1" ;;
-        brew) brew install "$1" ;;
+        apt)
+            if [ "$APT_UPDATED" -eq 0 ]; then
+                DEBIAN_FRONTEND=noninteractive apt-get update -qq
+                APT_UPDATED=1
+            fi
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"
+            ;;
+        apk) apk add --no-cache "$@" ;;
+        dnf) dnf install -y "$@" ;;
+        pacman) pacman -S --noconfirm --needed "$@" ;;
+        brew) brew install "$@" ;;
     esac
 }
 
