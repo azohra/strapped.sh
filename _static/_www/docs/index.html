@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docs — strapped.sh</title>
+  <meta name="description" content="Reference for strapped.sh recipes, primitives, local straps, handlers, the secret guardrail, the strapped CLI, and emitted scripts.">
+  <meta name="theme-color" content="#F7F5F0">
+  <link rel="canonical" href="https://strapped.azohra.com/docs/">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/site.css">
+  <script src="/js/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="shell">
+      <a class="brand" href="/">
+        <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <defs>
+            <clipPath id="mark-a"><rect x="16" y="16" width="16" height="16"/></clipPath>
+            <clipPath id="mark-b"><rect x="32" y="32" width="16" height="16"/></clipPath>
+          </defs>
+          <rect width="64" height="64" rx="12" fill="#151A21"/>
+          <g transform="translate(32 32) skewX(-10) translate(-32 -32)" fill="#E5A024" stroke="#151A21" stroke-width="3.5" paint-order="stroke">
+            <rect id="mark-h1" x="8" y="19" width="48" height="10"/>
+            <rect id="mark-h2" x="8" y="35" width="48" height="10"/>
+            <rect x="19" y="8" width="10" height="48"/>
+            <rect x="35" y="8" width="10" height="48"/>
+            <use href="#mark-h1" clip-path="url(#mark-a)"/>
+            <use href="#mark-h2" clip-path="url(#mark-b)"/>
+          </g>
+        </svg>
+        <span class="brand-name">strapped<span>.sh</span></span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="/docs/" aria-current="page">Docs</a>
+        <a class="nav-github" href="https://github.com/azohra/strapped.sh">GitHub</a>
+        <a class="button button-strap" href="/#install">Install</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="shell docs">
+    <nav class="docs-nav" aria-label="On this page">
+      <details class="docs-toc" id="docs-toc">
+        <summary>
+          <span>On this page</span>
+          <svg class="toc-chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </summary>
+        <ol>
+          <li><a href="#recipe">The recipe file</a></li>
+          <li><a href="#primitives">Primitives</a>
+            <ol>
+              <li><a href="#packages">packages</a></li>
+              <li><a href="#dirs">dirs</a></li>
+              <li><a href="#files">files</a></li>
+              <li><a href="#lines">lines</a></li>
+              <li><a href="#symlinks">symlinks</a></li>
+              <li><a href="#git">git</a></li>
+              <li><a href="#services">services</a></li>
+              <li><a href="#steps">steps</a></li>
+            </ol>
+          </li>
+          <li><a href="#straps">Local straps</a></li>
+          <li><a href="#handlers">Handlers and notify</a></li>
+          <li><a href="#secrets">Secret guardrail</a></li>
+          <li><a href="#cli">The strapped command</a></li>
+          <li><a href="#script">The emitted script</a></li>
+        </ol>
+      </details>
+    </nav>
+
+    <main id="main" class="docs-body">
+      <h1>Docs</h1>
+      <p>A recipe is a YAML file declaring the state you want on a machine. <code>strapped compile</code> turns it into one deterministic POSIX <code>/bin/sh</code> script that you can review, copy to the target, and run without installing <code>strapped</code> there.</p>
+
+      <h2 id="recipe">The recipe file</h2>
+      <p>The optional <code>strapped</code> block sets recipe metadata and compile-time guards. Every other top-level key is a primitive, <code>handlers</code>, or the name of a local strap. Steps run in file order, and unknown keys fail compilation.</p>
+<pre><code>strapped:
+  name: homelab          # label in --help; defaults to filename stem
+  target: linux          # linux, darwin, or any (default any)
+  straps_dir: straps     # local strap templates, relative to the recipe
+  env_required:          # variables the script refuses to run without
+    - REGISTRY_TOKEN
+
+packages:
+  - curl</code></pre>
+      <table>
+        <thead><tr><th scope="col">Key</th><th scope="col">Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>name</code></td><td>Label shown in the script's <code>--help</code> usage line. Defaults to the recipe filename without its extension.</td></tr>
+          <tr><td><code>target</code></td><td><code>linux</code> or <code>darwin</code> emits a <code>uname -s</code> guard that exits <code>1</code> on any other OS. <code>any</code> (default) adds no guard.</td></tr>
+          <tr><td><code>straps_dir</code></td><td>Directory of local strap templates, relative to the recipe file. Defaults to <code>straps</code>.</td></tr>
+          <tr><td><code>env_required</code></td><td>Environment variables checked before step one; exits <code>1</code> if any is unset or empty. See <a href="#secrets">Secret guardrail</a>.</td></tr>
+        </tbody>
+      </table>
+      <p>Every entry accepts an optional <code>notify</code> field. Default step names for <code>--only</code> are <code>package:&lt;name&gt;</code>, <code>service:&lt;name&gt;</code>, <code>dir:&lt;path&gt;</code>, <code>file:&lt;path&gt;</code>, <code>line:&lt;path&gt;</code>, <code>symlink:&lt;dest&gt;</code>, <code>git:&lt;dest&gt;</code>, or the strap's <code>name</code>. <code>steps</code> requires <code>name</code>; <code>dirs</code>, <code>files</code>, <code>lines</code>, <code>symlinks</code>, <code>git</code>, and local strap invocations accept an optional <code>name</code> to override the default, and duplicate names get <code>#2</code>, <code>#3</code>, and so on. Paths starting with <code>~/</code> expand to <code>$HOME</code> on the target.</p>
+
+      <h2 id="primitives">Primitives</h2>
+      <p>Each entry compiles to a step with a check and an apply. The script runs the check first and applies only when it fails.</p>
+
+      <h3 id="packages"><code>packages</code></h3>
+      <p>Checks and installs packages with whichever of <code>apt-get</code>, <code>apk</code>, <code>dnf</code>, <code>pacman</code>, or <code>brew</code> the host has, failing if none is present (it never falls back to <code>command -v</code>). An entry is a package name or a mapping with a default <code>name</code> and per-manager overrides. <code>apt-get</code> installs without running <code>apt-get update</code> implicitly; add a <code>steps</code> entry if you want an index refresh.</p>
+<pre><code>packages:
+  - curl
+  - name: nfs-kernel-server
+    dnf: nfs-utils
+    pacman: nfs-utils
+  - name: ripgrep
+    brew: rg</code></pre>
+      <table>
+        <thead><tr><th scope="col">Field</th><th scope="col">Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>name</code></td><td>Package name used by any manager without an override.</td></tr>
+          <tr><td><code>apt</code>, <code>apk</code>, <code>dnf</code>, <code>pacman</code>, <code>brew</code></td><td>Package name override for that manager.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 id="dirs"><code>dirs</code></h3>
+<pre><code>dirs:
+  - path: /srv/media
+    mode: "0755"
+    owner: media</code></pre>
+      <table>
+        <thead><tr><th scope="col">Field</th><th scope="col">Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>path</code></td><td>Required. Created with <code>mkdir -p</code>.</td></tr>
+          <tr><td><code>mode</code></td><td>Octal mode as a quoted string, such as <code>"0750"</code>.</td></tr>
+          <tr><td><code>owner</code></td><td>User or <code>user:group</code> applied with <code>chown</code>.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 id="files"><code>files</code></h3>
+      <p>Writes a whole file atomically via a temporary file and <code>mv</code>, only when its bytes, mode, or owner differ. Content is always embedded as literal text in a single-quoted heredoc; environment variables and backticks are never expanded. When <code>mode</code> is omitted, an existing destination keeps its permissions and a new file uses <code>0666 &amp; ~umask</code>.</p>
+<pre><code>files:
+  - path: /etc/motd
+    content: |
+      runner: built by strapped.sh
+  - path: ~/.config/app.conf
+    src: files/app.conf
+    mode: "0644"</code></pre>
+      <table>
+        <thead><tr><th scope="col">Field</th><th scope="col">Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>path</code></td><td>Required. Destination path.</td></tr>
+          <tr><td><code>content</code></td><td>Inline literal content. Supply this or <code>src</code>.</td></tr>
+          <tr><td><code>src</code></td><td>Local file read at compile time, relative to the recipe. Fails the secret guardrail if it contains a token or private key.</td></tr>
+          <tr><td><code>mode</code></td><td>Optional octal mode string such as <code>"0644"</code>. Omit to preserve existing permissions or use <code>0666 &amp; ~umask</code> on new files.</td></tr>
+          <tr><td><code>owner</code></td><td>Optional user or <code>user:group</code> applied with <code>chown</code>.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 id="lines"><code>lines</code></h3>
+      <p>Ensures one exact literal line is present in a file (checked with <code>grep -Fqx</code>), creating parent directories and appending the line if absent. Multi-line values fail compilation; other lines in the file are left alone.</p>
+<pre><code>lines:
+  - path: /etc/exports
+    line: "/srv/media 192.168.1.0/24(ro,no_subtree_check)"</code></pre>
+
+      <h3 id="symlinks"><code>symlinks</code></h3>
+<pre><code>symlinks:
+  - src: /srv/media
+    dest: /home/media</code></pre>
+      <p><code>dest</code> is the symlink and <code>src</code> is its target. Parent directories of <code>dest</code> are created as needed, and an existing symlink is replaced with <code>ln -sfn</code>.</p>
+
+      <h3 id="git"><code>git</code></h3>
+<pre><code>git:
+  - repo: https://github.com/you/homelab-compose.git
+    dest: /srv/compose
+    ref: main</code></pre>
+      <p>Clones <code>repo</code> into <code>dest</code> if no checkout exists there. When <code>ref</code> is set, the check compares <code>HEAD</code> against that branch, tag, or commit, and apply fetches and checks it out.</p>
+
+      <h3 id="services"><code>services</code></h3>
+<pre><code>services:
+  - name: smartd
+    state: enabled</code></pre>
+      <p>Manages systemd and OpenRC services. <code>state</code> is <code>running</code> (default), <code>started</code>, <code>stopped</code>, <code>enabled</code>, or <code>disabled</code>. <code>enabled</code> ensures the service is both enabled at boot and running; <code>disabled</code> ensures neither.</p>
+
+      <h3 id="steps"><code>steps</code></h3>
+      <p>Escape hatch for anything the other seven primitives do not cover. Your <code>check</code> and <code>apply</code> shell bodies are copied into the script verbatim; <code>check</code> stdout is silenced while stderr stays visible.</p>
+<pre><code>steps:
+  - name: app-user
+    deps: [adduser]
+    check: id -u app &gt;/dev/null 2&gt;&amp;1
+    apply: adduser -D -H -s /sbin/nologin app</code></pre>
+      <table>
+        <thead><tr><th scope="col">Field</th><th scope="col">Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>name</code></td><td>Required. Step name.</td></tr>
+          <tr><td><code>check</code></td><td>Required. Exits <code>0</code> when the machine is already converged.</td></tr>
+          <tr><td><code>apply</code></td><td>Required. Converges the step.</td></tr>
+          <tr><td><code>deps</code></td><td>Commands verified with <code>command -v</code> before <code>apply</code> runs. Missing commands fail the step with an explicit message.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="straps">Local straps</h2>
+      <p>A strap is a reusable step template stored at <code>&lt;straps_dir&gt;/&lt;key&gt;.yml</code> alongside your recipes and referenced by filename as a top-level recipe key. <code>strapped</code> substitutes each <code>{{param}}</code> in a single pass with POSIX shell quoting (substituted values are never rescanned), so the emitted script contains plain shell and fetches nothing at run time.</p>
+<pre><code># straps/sysctl.yml
+name: sysctl
+deps: [sysctl]
+params: [key, value]
+check: |
+  [ "$(sysctl -n {{key}})" = {{value}} ]
+apply: |
+  sysctl -w {{key}}={{value}}</code></pre>
+<pre><code># ssh-box.yml
+sysctl:
+  - key: vm.swappiness
+    value: "10"
+  - key: net.ipv4.ip_forward
+    value: "1"</code></pre>
+      <p>That compiles to:</p>
+<pre><code>step_check_1() {
+    [ "$(sysctl -n 'vm.swappiness')" = '10' ]
+}
+
+step_apply_1() {
+    require_cmd 'sysctl' 'sysctl'
+    sysctl -w 'vm.swappiness'='10'
+}</code></pre>
+      <table>
+        <thead><tr><th scope="col">Field</th><th scope="col">Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>name</code></td><td>Required. Default step name; repeated uses get <code>#2</code>, <code>#3</code>, and so on (overridable per invocation with <code>name</code>).</td></tr>
+          <tr><td><code>check</code>, <code>apply</code></td><td>Required. Shell templates using <code>{{param}}</code>.</td></tr>
+          <tr><td><code>params</code></td><td>Required parameter names. Every listed parameter must be supplied, and unknown parameters fail compilation.</td></tr>
+          <tr><td><code>raw_params</code></td><td>Parameters allowed for unquoted <code>{{raw:param}}</code> splicing. Reserve for trusted shell fragments.</td></tr>
+          <tr><td><code>deps</code></td><td>Commands verified with <code>command -v</code> before applying.</td></tr>
+        </tbody>
+      </table>
+      <p>A strap key accepts one parameter mapping or a list of them. When a parameter's entire value is <code>${VAR}</code> or <code>${VAR:?...}</code> and <code>VAR</code> is listed in <code>strapped.env_required</code>, it compiles to <code>"${VAR}"</code> so the value is read from the environment at run time. Strap files go through the same secret guardrail as recipes.</p>
+
+      <h2 id="handlers">Handlers and notify</h2>
+      <p>Handlers run once at the end of an apply pass when at least one notifying step changed something: reloading a daemon, re-exporting NFS shares, or regenerating an index. Any step can set <code>notify</code> to one handler name or a list. A changed step sets a static <code>NOTIFY_&lt;ID&gt;=1</code> flag; after every step finishes, each flagged handler runs once in definition order.</p>
+<pre><code>lines:
+  - path: /etc/exports
+    line: "/srv/media 10.0.0.0/24(ro)"
+    notify: reload-exports
+
+handlers:
+  reload-exports:
+    apply: exportfs -ra</code></pre>
+      <p>Each handler compiles to its own function and flag variable, avoiding dynamic dispatch and <code>eval</code>. Referencing an undefined handler fails compilation; defined handlers with no callers are validated and omitted from output. Handlers never run under <code>--check</code> or <code>--dry-run</code>.</p>
+
+      <h2 id="secrets">Secret guardrail</h2>
+      <p>Secrets belong in the target's environment, never baked into a recipe or compiled script. List required variable names under <code>strapped.env_required</code> and reference them as <code>${VAR:?missing}</code> in <code>steps</code>, <code>handlers</code>, or local strap parameters. <code>files</code> and <code>lines</code> always treat their content as literal text and never expand environment variables.</p>
+<pre><code>strapped:
+  env_required: [REGISTRY_TOKEN]
+
+steps:
+  - name: registry-auth
+    check: test -s ~/.auth
+    apply: |
+      printf '%s\n' "${REGISTRY_TOKEN:?missing}" &gt; ~/.auth</code></pre>
+      <p>Before step one, the script checks each listed variable with <code>if [ -z "${VAR:-}" ]; then ... exit 1; fi</code> so an unset or empty secret stops the run immediately. At compile time, <code>strapped</code> refuses any recipe, strap, or <code>files[].src</code> file containing a secret-like key ending in <code>password</code>, <code>passwd</code>, <code>secret</code>, <code>token</code>, <code>api_key</code>, <code>apikey</code>, <code>access_key</code>, or <code>private_key</code> with a literal value, or any value matching a GitHub, OpenAI, AWS, or Slack token or a PEM private key.</p>
+<pre class="wrap-output"><code>$ strapped compile leaky.yml
+strapped: secret guardrail: refusing hardcoded value under key 'api_token' (declare it in strapped.env_required and reference ${VAR:?missing} in steps, handlers, or strap params; files and lines are literal)</code></pre>
+
+      <h2 id="cli">The strapped command</h2>
+      <table>
+        <thead><tr><th scope="col">Command</th><th scope="col">Behaviour</th></tr></thead>
+        <tbody>
+          <tr><td><code>strapped compile &lt;recipe.yml&gt; [-o setup.sh]</code></td><td>Compiles the recipe to deterministic POSIX <code>/bin/sh</code>. Writes to stdout unless <code>-o</code> names a file (written atomically with mode <code>0755</code>).</td></tr>
+          <tr><td><code>strapped diff &lt;recipe.yml&gt; &lt;setup.sh&gt;</code></td><td>Compares an existing script against current compiled output. Exits <code>0</code> when they match, <code>1</code> when they differ (printing a unified diff), and <code>2</code> on error.</td></tr>
+          <tr><td><code>strapped lint &lt;recipe.yml&gt;</code></td><td>Compiles the recipe and checks syntax with <code>sh -n</code>, then runs <code>shellcheck -s sh</code> if installed (warns on stderr if absent).</td></tr>
+          <tr><td><code>strapped --version</code></td><td>Prints the version (<code>-V</code>, <code>-v</code>, <code>--version</code>).</td></tr>
+          <tr><td><code>strapped --help</code></td><td>Prints CLI usage (<code>-h</code>, <code>--help</code>).</td></tr>
+        </tbody>
+      </table>
+      <p>The compiler itself is POSIX <code>sh</code> plus <a href="https://yaml.azohra.com">YAML.sh</a> (<code>ysh</code>), with <code>ysh</code>'s environment, file, and <code>eval</code> operators disabled. Neither is needed on the target.</p>
+
+      <h2 id="script">The emitted script</h2>
+      <p>Emitted scripts are strict POSIX <code>/bin/sh</code>: <code>set -eu</code>, no <code>eval</code>, every value POSIX-quoted, embedded files in single-quoted heredocs, and only the helper functions the recipe uses. Every generated script passes <code>sh -n</code> and <code>shellcheck -s sh</code> with zero warnings.</p>
+      <table>
+        <thead><tr><th scope="col">Flag</th><th scope="col">Behaviour</th></tr></thead>
+        <tbody>
+          <tr><td><code>--check</code></td><td>Runs every check without changing anything. Exits <code>0</code> when converged, <code>2</code> on drift, <code>1</code> on error.</td></tr>
+          <tr><td><code>--dry-run</code></td><td>Lists steps that would apply without modifying the machine. Exits <code>2</code> if any step has drifted.</td></tr>
+          <tr><td><code>--only &lt;step&gt;</code></td><td>Runs one step by name (<code>--help</code> lists every step name). Exits <code>1</code> if no step matches.</td></tr>
+          <tr><td><code>--verbose</code></td><td>Streams command output while applying. By default, output is captured and printed only if a step fails.</td></tr>
+          <tr><td><code>-h</code>, <code>--help</code></td><td>Prints usage and the full step list.</td></tr>
+        </tbody>
+      </table>
+      <p>Each step prints one line:</p>
+      <table>
+        <thead><tr><th scope="col">Line</th><th scope="col">Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>[ok] &lt;step&gt;</code></td><td>Already converged; nothing changed.</td></tr>
+          <tr><td><code>[drift] &lt;step&gt;</code></td><td>Not converged (<code>--check</code>).</td></tr>
+          <tr><td><code>[would-run] &lt;step&gt;</code></td><td>Would apply (<code>--dry-run</code>).</td></tr>
+          <tr><td><code>[changed] &lt;step&gt;</code></td><td>Applied.</td></tr>
+          <tr><td><code>[handler] &lt;name&gt;</code></td><td>Notified handler ran.</td></tr>
+          <tr><td><code>[error] &lt;step&gt;</code></td><td>Step failed; printed to stderr with captured output, then exits <code>1</code>.</td></tr>
+        </tbody>
+      </table>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <div class="shell">
+      <p>MIT licensed. Built by <a href="https://azohra.com">Azohra</a>; parses YAML with <a href="https://yaml.azohra.com">YAML.sh</a>.</p>
+      <nav aria-label="Footer">
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/azohra/strapped.sh">GitHub</a>
+        <a href="https://github.com/azohra/strapped.sh/blob/main/LICENSE">License</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

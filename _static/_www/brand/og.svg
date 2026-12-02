@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">strapped.sh — YAML recipes in, one plain /bin/sh script out</title>
+  <desc id="desc">strapped.sh wordmark and woven # mark beside a YAML recipe compiling to setup.sh.</desc>
+  <defs>
+    <clipPath id="over-a"><rect x="16" y="16" width="16" height="16"/></clipPath>
+    <clipPath id="over-b"><rect x="32" y="32" width="16" height="16"/></clipPath>
+  </defs>
+  <rect width="1200" height="630" fill="#F7F5F0"/>
+
+  <!-- Subtle outer frame line -->
+  <rect x="24" y="24" width="1152" height="582" rx="18" fill="none" stroke="#DFDBD2" stroke-width="1.5"/>
+
+  <!-- Brand mark -->
+  <g transform="translate(68 72) scale(1.25)">
+    <rect width="64" height="64" rx="12" fill="#151A21"/>
+    <g transform="translate(32 32) skewX(-10) translate(-32 -32)" fill="#E5A024" stroke="#151A21" stroke-width="3.5" paint-order="stroke">
+      <rect id="h1" x="8" y="19" width="48" height="10"/>
+      <rect id="h2" x="8" y="35" width="48" height="10"/>
+      <rect x="19" y="8" width="10" height="48"/>
+      <rect x="35" y="8" width="10" height="48"/>
+      <use href="#h1" clip-path="url(#over-a)"/>
+      <use href="#h2" clip-path="url(#over-b)"/>
+    </g>
+  </g>
+
+  <text x="68" y="264" fill="#14191F" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-weight="800" font-size="88" letter-spacing="-3.2">strapped<tspan fill="#4F5B66" font-weight="600">.sh</tspan></text>
+  <text x="70" y="330" fill="#14191F" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-weight="650" font-size="28" letter-spacing="-0.4">YAML recipes in.</text>
+  <text x="70" y="368" fill="#14191F" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-weight="650" font-size="28" letter-spacing="-0.4">One plain /bin/sh script out.</text>
+
+  <text x="70" y="426" fill="#4F5B66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="21">Review the diff before it runs.</text>
+  <text x="70" y="456" fill="#4F5B66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="21">The target only needs /bin/sh.</text>
+
+  <rect x="70" y="502" width="48" height="3.5" rx="1.75" fill="#D98A1A"/>
+  <text x="70" y="548" fill="#4F5B66" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-weight="600" font-size="18">strapped.azohra.com</text>
+
+  <!-- YAML card -->
+  <g>
+    <rect x="576" y="76" width="260" height="478" rx="12" fill="#FFFFFF" stroke="#DFDBD2" stroke-width="1.5"/>
+    <path d="M588 76h236a12 12 0 0 1 12 12v38H576V88a12 12 0 0 1 12-12z" fill="#FAF9F6"/>
+    <line x1="576" y1="126" x2="836" y2="126" stroke="#DFDBD2" stroke-width="1"/>
+    <text x="598" y="106" fill="#14191F" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-weight="600" font-size="16">homelab.yml</text>
+    <text x="814" y="106" text-anchor="end" fill="#4F5B66" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="13">YAML</text>
+    <text font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="16" fill="#14191F">
+      <tspan x="598" y="168" font-weight="600">strapped:</tspan>
+      <tspan x="616" y="196">target: linux</tspan>
+      <tspan x="598" y="238" font-weight="600">packages:</tspan>
+      <tspan x="616" y="266">- curl</tspan>
+      <tspan x="616" y="294">- git</tspan>
+      <tspan x="598" y="336" font-weight="600">dirs:</tspan>
+      <tspan x="616" y="364">- path: /srv/media</tspan>
+      <tspan x="634" y="392">mode: <tspan fill="#8C5308">"0755"</tspan></tspan>
+      <tspan x="598" y="434" font-weight="600">services:</tspan>
+      <tspan x="616" y="462">- name: smartd</tspan>
+      <tspan x="634" y="490">state: enabled</tspan>
+    </text>
+  </g>
+
+  <!-- Compile arrow badge -->
+  <g transform="translate(845 297)">
+    <circle cx="18" cy="18" r="18" fill="#FFFFFF" stroke="#DFDBD2" stroke-width="1.5"/>
+    <path d="M10 18h16m-5-5 5 5-5 5" fill="none" stroke="#D98A1A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- setup.sh card -->
+  <g>
+    <rect x="890" y="76" width="250" height="478" rx="12" fill="#151A21" stroke="#262F3C" stroke-width="1.5"/>
+    <path d="M902 76h226a12 12 0 0 1 12 12v38H890V88a12 12 0 0 1 12-12z" fill="#1B222C"/>
+    <line x1="890" y1="126" x2="1140" y2="126" stroke="#262F3C" stroke-width="1"/>
+    <text x="912" y="106" fill="#E4E8EE" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-weight="600" font-size="16">setup.sh</text>
+    <text x="1118" y="106" text-anchor="end" fill="#8B98A8" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="13">/bin/sh</text>
+    <text font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="15.5" fill="#E4E8EE">
+      <tspan x="912" y="168" fill="#8B98A8">#!/bin/sh</tspan>
+      <tspan x="912" y="196">set -eu</tspan>
+      <tspan x="912" y="238" fill="#E5A024" font-weight="600">step_check_1() {</tspan>
+      <tspan x="930" y="266">pkg_has <tspan fill="#86C5A9">'curl'</tspan></tspan>
+      <tspan x="912" y="294" fill="#E5A024" font-weight="600">}</tspan>
+      <tspan x="912" y="336" fill="#E5A024" font-weight="600">step_apply_1() {</tspan>
+      <tspan x="930" y="364">pkg_install <tspan fill="#86C5A9">'curl'</tspan></tspan>
+      <tspan x="912" y="392" fill="#E5A024" font-weight="600">}</tspan>
+      <tspan x="912" y="434" fill="#8B98A8"># idempotent, no eval</tspan>
+      <tspan x="912" y="462">if [ "$DRIFT" -ne 0 ];</tspan>
+      <tspan x="930" y="490">then exit 2; fi</tspan>
+    </text>
+    <line x1="890" y1="510" x2="1140" y2="510" stroke="#262F3C" stroke-width="1"/>
+    <text x="912" y="537" fill="#8B98A8" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5">eval: <tspan fill="#E4E8EE">none</tspan><tspan dx="18">shellcheck: </tspan><tspan fill="#86C5A9">0</tspan></text>
+  </g>
+</svg>

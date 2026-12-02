@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+  <title id="title">strapped.sh — YAML recipes in, one plain /bin/sh script out</title>
+  <desc id="desc">strapped.sh wordmark and woven # mark beside a YAML recipe compiling to setup.sh.</desc>
+  <defs>
+    <clipPath id="over-a"><rect x="16" y="16" width="16" height="16"/></clipPath>
+    <clipPath id="over-b"><rect x="32" y="32" width="16" height="16"/></clipPath>
+  </defs>
+  <rect x="1" y="1" width="1198" height="418" rx="16" fill="#F7F5F0" stroke="#DFDBD2" stroke-width="1.5"/>
+
+  <g transform="translate(56 58) scale(1.15)">
+    <rect width="64" height="64" rx="12" fill="#151A21"/>
+    <g transform="translate(32 32) skewX(-10) translate(-32 -32)" fill="#E5A024" stroke="#151A21" stroke-width="3.5" paint-order="stroke">
+      <rect id="h1" x="8" y="19" width="48" height="10"/>
+      <rect id="h2" x="8" y="35" width="48" height="10"/>
+      <rect x="19" y="8" width="10" height="48"/>
+      <rect x="35" y="8" width="10" height="48"/>
+      <use href="#h1" clip-path="url(#over-a)"/>
+      <use href="#h2" clip-path="url(#over-b)"/>
+    </g>
+  </g>
+
+  <text x="56" y="218" fill="#14191F" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-weight="800" font-size="76" letter-spacing="-2.8">strapped<tspan fill="#4F5B66" font-weight="600">.sh</tspan></text>
+  <text x="58" y="270" fill="#4F5B66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-weight="500" font-size="24">YAML recipes in. One plain /bin/sh script out.</text>
+  <rect x="58" y="308" width="42" height="3" rx="1.5" fill="#D98A1A"/>
+  <text x="58" y="352" fill="#4F5B66" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-weight="600" font-size="16">strapped.azohra.com</text>
+
+  <!-- YAML card -->
+  <g>
+    <rect x="608" y="48" width="250" height="324" rx="10" fill="#FFFFFF" stroke="#DFDBD2" stroke-width="1.5"/>
+    <path d="M618 48h230a10 10 0 0 1 10 10v34H608V58a10 10 0 0 1 10-10z" fill="#FAF9F6"/>
+    <line x1="608" y1="92" x2="858" y2="92" stroke="#DFDBD2" stroke-width="1"/>
+    <text x="628" y="75" fill="#14191F" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-weight="600" font-size="14">recipe.yml</text>
+    <text x="838" y="75" text-anchor="end" fill="#4F5B66" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12">YAML</text>
+    <text font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="14.5" fill="#14191F">
+      <tspan x="628" y="128" font-weight="600">packages:</tspan>
+      <tspan x="646" y="154">- curl</tspan>
+      <tspan x="646" y="180">- git</tspan>
+      <tspan x="628" y="214" font-weight="600">dirs:</tspan>
+      <tspan x="646" y="240">- path: /srv/media</tspan>
+      <tspan x="628" y="274" font-weight="600">services:</tspan>
+      <tspan x="646" y="300">- name: smartd</tspan>
+      <tspan x="664" y="326">state: enabled</tspan>
+    </text>
+  </g>
+
+  <!-- Compile arrow badge -->
+  <g transform="translate(866 194)">
+    <circle cx="16" cy="16" r="16" fill="#FFFFFF" stroke="#DFDBD2" stroke-width="1.5"/>
+    <path d="M9 16h14m-4.5-4.5L23 16l-4.5 4.5" fill="none" stroke="#D98A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- setup.sh card -->
+  <g>
+    <rect x="906" y="48" width="246" height="324" rx="10" fill="#151A21" stroke="#262F3C" stroke-width="1.5"/>
+    <path d="M916 48h226a10 10 0 0 1 10 10v34H906V58a10 10 0 0 1 10-10z" fill="#1B222C"/>
+    <line x1="906" y1="92" x2="1152" y2="92" stroke="#262F3C" stroke-width="1"/>
+    <text x="926" y="75" fill="#E4E8EE" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-weight="600" font-size="14">setup.sh</text>
+    <text x="1132" y="75" text-anchor="end" fill="#8B98A8" font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12">/bin/sh</text>
+    <text font-family="'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="14" fill="#E4E8EE">
+      <tspan x="926" y="128" fill="#8B98A8">#!/bin/sh</tspan>
+      <tspan x="926" y="152">set -eu</tspan>
+      <tspan x="926" y="186" fill="#E5A024" font-weight="600">step_check_1() {</tspan>
+      <tspan x="944" y="210">pkg_has <tspan fill="#86C5A9">'curl'</tspan></tspan>
+      <tspan x="926" y="234" fill="#E5A024" font-weight="600">}</tspan>
+      <tspan x="926" y="268" fill="#E5A024" font-weight="600">step_apply_1() {</tspan>
+      <tspan x="944" y="292">pkg_install <tspan fill="#86C5A9">'curl'</tspan></tspan>
+      <tspan x="926" y="316" fill="#E5A024" font-weight="600">}</tspan>
+      <tspan x="926" y="348" fill="#8B98A8"># idempotent, no eval</tspan>
+    </text>
+  </g>
+</svg>
