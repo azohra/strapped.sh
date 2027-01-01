@@ -70,8 +70,29 @@ handlers:
     apply: printf 'reloaded\n' >> /srv/strapped-test/handler.log
 EOF
 
-"$STRAPPED" lint "$WORK/recipe.yml"
-"$STRAPPED" compile "$WORK/recipe.yml" -o "$WORK/setup.sh"
+"$STRAPPED" lint "$WORK/recipe.yml" &
+lint_pid=$!
+"$STRAPPED" compile "$WORK/recipe.yml" -o "$WORK/setup.sh" &
+compile_pid=$!
+(
+    trap - EXIT HUP INT TERM
+    if [ $# -gt 0 ]; then
+        for _img in "$@"; do
+            docker image inspect "$_img" >/dev/null 2>&1 || docker pull -q "$_img" >/dev/null
+        done
+    else
+        for _img in alpine:3 debian:12-slim; do
+            docker image inspect "$_img" >/dev/null 2>&1 || docker pull -q "$_img" >/dev/null
+        done
+    fi
+) &
+pull_pid=$!
+
+prep_rc=0
+wait "$lint_pid" || prep_rc=$?
+wait "$compile_pid" || prep_rc=$?
+wait "$pull_pid" || prep_rc=$?
+[ "$prep_rc" -eq 0 ] || exit "$prep_rc"
 
 cat >"$WORK/verify.sh" <<'EOF'
 #!/bin/sh

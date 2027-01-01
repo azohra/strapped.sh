@@ -1,6 +1,4 @@
 [tools]
-wrangler = "4.129.0"
-node = "24"
 shellcheck = "0.11.0"
 "http:ysh" = { version = "1.19.0", url = "https://github.com/azohra/yaml.sh/releases/download/v{{version}}/ysh", checksum = "sha256:97918df14b5ed8e63b59e509af48aff9c73c5f14a8b05c500adfb2fab098d3fa", bin = "ysh" }
 
@@ -71,11 +69,42 @@ shellcheck -s sh .release/site/install
 
 [tasks."check:tasks"]
 description = "Validate mise task definitions"
-run = "mise tasks validate"
+run = '''
+#!/usr/bin/env python3
+import json
+import subprocess
+import sys
+
+proc = subprocess.run(
+    ["mise", "tasks", "validate", "--json"],
+    capture_output=True,
+    text=True,
+)
+if proc.stderr:
+    sys.stderr.write(proc.stderr)
+if not proc.stdout.strip():
+    sys.exit(proc.returncode or 1)
+
+data = json.loads(proc.stdout)
+for issue in data.get("issues", []):
+    print(
+        f"{issue['severity']}: {issue['task']} [{issue['category']}]: {issue['message']}",
+        file=sys.stderr,
+    )
+    if issue.get("details"):
+        print(f"  {issue['details']}", file=sys.stderr)
+
+errors = data.get("errors", 0)
+warnings = data.get("warnings", 0)
+if proc.returncode != 0 or errors > 0 or warnings > 0:
+    print(f"check:tasks: {errors} error(s), {warnings} warning(s)", file=sys.stderr)
+    sys.exit(1)
+'''
 
 [tasks."check:build"]
 description = "Verify checked-in strapped matches src/"
-run = """
+run = '''
+#!/bin/sh
 set -eu
 tmp=$(mktemp "${TMPDIR:-/tmp}/strapped-build.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
@@ -84,7 +113,7 @@ if ! cmp -s strapped "$tmp"; then
   echo "check:build: strapped is out of date with src/ (run 'mise run build')" >&2
   exit 1
 fi
-"""
+'''
 
 [tasks."check:lint"]
 description = "Syntax-check and shellcheck all shell scripts"
@@ -131,7 +160,7 @@ git push https://github.com/azohra/strapped.sh.git "HEAD:refs/heads/$branch"
 
 [tasks.deploy]
 description = "Build the website for a published release and deploy it"
-tools = { gh = "2.100.0" }
+tools = { gh = "2.100.0", node = "24", wrangler = "4.129.0" }
 usage = '''arg "[tag]" help="Published release to stamp the site with; defaults to the latest"
 flag "--dry-run" help="Build the stamped site and run wrangler deploy --dry-run without publishing"'''
 run = '''
@@ -160,7 +189,7 @@ wrangler deploy --tag "$tag-$(git rev-parse --short HEAD)"
 
 [tasks.release]
 description = "Attach strapped to the release for the checked-out tag, deploy the website, and propose the formula"
-tools = { gh = "2.100.0" }
+tools = { gh = "2.100.0", node = "24", wrangler = "4.129.0" }
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
