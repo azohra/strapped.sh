@@ -26,6 +26,7 @@ jobs:
           MISE_GITHUB_TOKEN: ${{ github.token }}
         with:
           minimum_release_age: 24h
+          install_args: --include-task-tools
       - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
         id: bosun
         with:
